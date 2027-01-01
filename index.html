@@ -1,0 +1,2352 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shary — Studio Screen Sharing</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            surface: {
+              950: '#09090b',
+              900: '#101014',
+              850: '#15151b',
+              800: '#1c1c24'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
+  <style>
+    html, body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #09090b;
+      color: #f4f4f5;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    .lobby-bg {
+      background-color: #09090b;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 50% -15%, rgba(99, 102, 241, 0.16), transparent 65%),
+        radial-gradient(ellipse 50% 35% at 85% 20%, rgba(139, 92, 246, 0.08), transparent 60%),
+        linear-gradient(to right, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.024) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+    }
+    .glass-card {
+      background: rgba(16, 16, 20, 0.78);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .glass-dock {
+      background: rgba(16, 16, 20, 0.86);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: 0 16px 40px -10px rgba(0, 0, 0, 0.7);
+    }
+    .pulse-ring {
+      position: relative;
+    }
+    .pulse-ring::before {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 9999px;
+      border: 2px solid rgba(239, 68, 68, 0.55);
+      animation: pulseRing 1.9s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.9; }
+      70% { transform: scale(1.22); opacity: 0; }
+      100% { transform: scale(1.22); opacity: 0; }
+    }
+    .rec-dot {
+      animation: recBlink 1.2s ease-in-out infinite;
+    }
+    @keyframes recBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(113, 113, 122, 0.35); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(161, 161, 170, 0.55); }
+    .video-stage video {
+      object-fit: contain;
+      background: #050507;
+    }
+    .toggle-pill[data-active="true"] {
+      background: rgba(99, 102, 241, 0.16);
+      border-color: rgba(129, 140, 248, 0.45);
+      color: #e0e7ff;
+    }
+    .toggle-pill[data-active="false"] {
+      background: rgba(24, 24, 27, 0.8);
+      border-color: rgba(255, 255, 255, 0.08);
+      color: #a1a1aa;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-zinc-950 text-zinc-100 selection:bg-indigo-500/30">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="glass-card rounded-2xl w-full max-w-lg overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-white/[0.07]">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center text-indigo-400">
+            <i data-lucide="settings-2" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 class="text-sm font-semibold text-white">Studio Settings</h2>
+            <p class="text-[11px] text-zinc-400">Supabase connection &amp; stream preferences</p>
+          </div>
+        </div>
+        <button id="close-settings-btn" type="button" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-6 space-y-4 text-sm">
+        <div>
+          <label for="supabase-url-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Supabase Project URL</label>
+          <input id="supabase-url-input" type="url" class="w-full rounded-xl bg-zinc-900/90 border border-white/10 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/60" placeholder="https://your-project.supabase.co" />
+        </div>
+        <div>
+          <label for="supabase-key-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Supabase Publishable Key</label>
+          <input id="supabase-key-input" type="text" class="w-full rounded-xl bg-zinc-900/90 border border-white/10 px-3.5 py-2.5 text-zinc-100 placeholder-zinc-500 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/60" placeholder="sb_publishable_..." />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="quality-preset-select" class="block text-xs font-medium text-zinc-400 mb-1.5">Capture Quality</label>
+            <select id="quality-preset-select" class="w-full rounded-xl bg-zinc-900/90 border border-white/10 px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
+              <option value="720p30">720p • 30 fps</option>
+              <option value="1080p30" selected>1080p • 30 fps</option>
+              <option value="1080p60">1080p • 60 fps</option>
+              <option value="1440p30">1440p • 30 fps</option>
+            </select>
+          </div>
+          <div>
+            <label for="cam-corner-select" class="block text-xs font-medium text-zinc-400 mb-1.5">Camera Overlay Position</label>
+            <select id="cam-corner-select" class="w-full rounded-xl bg-zinc-900/90 border border-white/10 px-3 py-2.5 text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
+              <option value="bottom-right" selected>Bottom Right</option>
+              <option value="bottom-left">Bottom Left</option>
+              <option value="top-right">Top Right</option>
+              <option value="top-left">Top Left</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3 pt-1">
+          <label class="flex items-center gap-2.5 rounded-xl bg-zinc-900/80 border border-white/[0.08] px-3 py-2.5 cursor-pointer hover:border-white/15 transition">
+            <input id="include-audio-checkbox" type="checkbox" checked class="w-4 h-4 rounded accent-indigo-500" />
+            <span class="text-xs text-zinc-200">Share tab audio</span>
+          </label>
+          <label class="flex items-center gap-2.5 rounded-xl bg-zinc-900/80 border border-white/[0.08] px-3 py-2.5 cursor-pointer hover:border-white/15 transition">
+            <input id="cam-circle-checkbox" type="checkbox" checked class="w-4 h-4 rounded accent-indigo-500" />
+            <span class="text-xs text-zinc-200">Circular camera</span>
+          </label>
+        </div>
+        <div class="rounded-xl bg-indigo-500/10 border border-indigo-500/20 p-3 text-xs text-indigo-200/90 leading-relaxed">
+          Signaling uses <strong>Supabase Realtime Broadcast &amp; Presence</strong> with no database tables required. Video, camera, and audio streams travel directly peer-to-peer.
+        </div>
+      </div>
+      <div class="flex items-center justify-between px-6 py-3.5 border-t border-white/[0.07] bg-black/25">
+        <button id="reset-settings-btn" type="button" class="text-xs font-medium text-zinc-400 hover:text-zinc-200 transition">Reset defaults</button>
+        <div class="flex items-center gap-2">
+          <button id="cancel-settings-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:bg-white/5 transition">Cancel</button>
+          <button id="save-settings-btn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-500/20">Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Share Studio Modal (Screen + Camera + Mic picker) -->
+  <div id="share-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="glass-card rounded-2xl w-full max-w-md overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-white/[0.07]">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center text-indigo-400">
+            <i data-lucide="radio" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 class="text-sm font-semibold text-white">Start Presenting</h2>
+            <p class="text-[11px] text-zinc-400">Choose what to broadcast to the room</p>
+          </div>
+        </div>
+        <button id="close-share-modal-btn" type="button" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-6 space-y-4">
+        <!-- Source Mode -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <button id="mode-screen-btn" type="button" data-mode="screen" class="share-mode-btn flex flex-col items-start gap-1.5 p-3.5 rounded-xl border border-indigo-500/50 bg-indigo-500/15 text-left transition">
+            <i data-lucide="monitor-up" class="w-5 h-5 text-indigo-300"></i>
+            <div class="text-xs font-semibold text-white">Screen Share</div>
+            <div class="text-[10px] text-zinc-400 leading-tight">Display, window, or browser tab</div>
+          </button>
+          <button id="mode-camera-btn" type="button" data-mode="camera" class="share-mode-btn flex flex-col items-start gap-1.5 p-3.5 rounded-xl border border-white/10 bg-zinc-900/70 hover:border-white/20 text-left transition">
+            <i data-lucide="video" class="w-5 h-5 text-zinc-400"></i>
+            <div class="text-xs font-semibold text-zinc-200">Camera Only</div>
+            <div class="text-[10px] text-zinc-400 leading-tight">Full-frame webcam broadcast</div>
+          </button>
+        </div>
+
+        <!-- Overlay & Audio Options -->
+        <div class="space-y-2">
+          <label id="share-opt-cam-row" class="flex items-center justify-between gap-3 rounded-xl bg-zinc-900/80 border border-white/[0.08] px-3.5 py-3 cursor-pointer hover:border-white/15 transition">
+            <div class="flex items-center gap-2.5">
+              <i data-lucide="picture-in-picture" class="w-4 h-4 text-violet-400"></i>
+              <div>
+                <div class="text-xs font-medium text-zinc-100">Camera Bubble Overlay</div>
+                <div class="text-[10px] text-zinc-500">Show your webcam in the corner of your screen</div>
+              </div>
+            </div>
+            <input id="modal-include-camera" type="checkbox" class="w-4 h-4 rounded accent-indigo-500" />
+          </label>
+
+          <label class="flex items-center justify-between gap-3 rounded-xl bg-zinc-900/80 border border-white/[0.08] px-3.5 py-3 cursor-pointer hover:border-white/15 transition">
+            <div class="flex items-center gap-2.5">
+              <i data-lucide="mic" class="w-4 h-4 text-emerald-400"></i>
+              <div>
+                <div class="text-xs font-medium text-zinc-100">Microphone Audio</div>
+                <div class="text-[10px] text-zinc-500">Mix your voice into the live stream &amp; recording</div>
+              </div>
+            </div>
+            <input id="modal-include-mic" type="checkbox" class="w-4 h-4 rounded accent-indigo-500" />
+          </label>
+
+          <label id="share-opt-sysaudio-row" class="flex items-center justify-between gap-3 rounded-xl bg-zinc-900/80 border border-white/[0.08] px-3.5 py-3 cursor-pointer hover:border-white/15 transition">
+            <div class="flex items-center gap-2.5">
+              <i data-lucide="volume-2" class="w-4 h-4 text-sky-400"></i>
+              <div>
+                <div class="text-xs font-medium text-zinc-100">Tab / System Audio</div>
+                <div class="text-[10px] text-zinc-500">Include audio from your shared tab or screen</div>
+              </div>
+            </div>
+            <input id="modal-include-sysaudio" type="checkbox" checked class="w-4 h-4 rounded accent-indigo-500" />
+          </label>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-2">
+          <button id="modal-start-test-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 transition">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            Test Stream
+          </button>
+          <button id="modal-go-live-btn" type="button" class="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-600/25">
+            <i data-lucide="screen-share" class="w-4 h-4"></i>
+            Go Live
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recording Preview Modal -->
+  <div id="recording-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="glass-card rounded-2xl w-full max-w-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-white/[0.07]">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
+            <i data-lucide="film" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 class="text-sm font-semibold text-white">Recording Ready</h2>
+            <p id="recording-meta" class="text-[11px] text-zinc-400">WebM • 0:00 • 0 MB</p>
+          </div>
+        </div>
+        <button id="close-recording-modal-btn" type="button" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-4 bg-black">
+        <video id="recording-preview-video" controls class="w-full max-h-[55vh] rounded-xl bg-zinc-950 border border-white/10"></video>
+      </div>
+      <div class="flex items-center justify-between px-6 py-3.5 border-t border-white/[0.07] bg-black/25">
+        <button id="discard-recording-btn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium text-red-300 hover:bg-red-500/10 transition">Discard</button>
+        <button id="download-recording-btn" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-lg shadow-emerald-600/20">
+          <i data-lucide="download" class="w-4 h-4"></i>
+          Download Video
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOBBY VIEW -->
+  <div id="lobby-view" class="lobby-bg flex-1 flex flex-col min-h-screen">
+    <!-- Clean Minimal Header -->
+    <header class="w-full max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/25">
+          <svg viewBox="0 0 24 24" class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2.5"></rect>
+            <path d="M8 21h8"></path>
+            <path d="M12 17v4"></path>
+            <path d="M9 10l3-3 3 3"></path>
+            <path d="M12 7v6"></path>
+          </svg>
+        </div>
+        <span class="text-base font-bold tracking-tight text-white">Shary</span>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <div class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-zinc-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span id="lobby-endpoint-label">rnlwrngfgvznndlekmrz.supabase.co</span>
+        </div>
+        <button id="open-settings-lobby-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-white transition">
+          <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+          <span>Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Centered Studio Lobby -->
+    <main class="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:py-12">
+      <div class="w-full max-w-md sm:max-w-lg text-center mb-7">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-medium text-indigo-300 mb-4">
+          <span class="w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
+          Live Rooms • Screen, Camera, Mic &amp; Recording
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white leading-[1.12]">
+          Present together, effortlessly.
+        </h1>
+        <p class="text-sm text-zinc-400 mt-2.5 leading-relaxed max-w-md mx-auto">
+          Share your screen with webcam overlay and microphone audio in a private room, and record any session locally.
+        </p>
+      </div>
+
+      <!-- Main Elevated Card -->
+      <div class="glass-card rounded-3xl w-full max-w-md p-6 sm:p-7 space-y-5">
+        <!-- Segmented Join / Create Tabs -->
+        <div class="grid grid-cols-2 p-1 rounded-xl bg-black/40 border border-white/[0.06]">
+          <button id="lobby-tab-join" type="button" class="py-2 rounded-lg text-xs font-semibold bg-zinc-800 text-white shadow transition">Join Room</button>
+          <button id="lobby-tab-create" type="button" class="py-2 rounded-lg text-xs font-semibold text-zinc-400 hover:text-zinc-200 transition">Create Room</button>
+        </div>
+
+        <!-- Display Name with Avatar Preview -->
+        <div>
+          <label for="display-name-input" class="block text-[11px] font-medium text-zinc-400 uppercase tracking-wider mb-1.5">Display Name</label>
+          <div class="flex items-center gap-2.5 rounded-xl bg-zinc-900/90 border border-white/10 px-3 py-2 focus-within:ring-2 focus-within:ring-indigo-500/50 focus-within:border-indigo-500/60 transition">
+            <div id="lobby-avatar-preview" class="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-xs font-bold text-white shrink-0">G</div>
+            <input id="display-name-input" type="text" maxlength="28" class="w-full bg-transparent text-sm text-white placeholder-zinc-500 focus:outline-none" placeholder="Your name" />
+          </div>
+        </div>
+
+        <!-- Room Code Input -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="room-code-input" class="block text-[11px] font-medium text-zinc-400 uppercase tracking-wider">Room Code</label>
+            <button id="random-code-btn" type="button" class="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-400 hover:text-indigo-300 transition">
+              <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+              Generate
+            </button>
+          </div>
+          <div class="relative">
+            <i data-lucide="hash" class="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input id="room-code-input" type="text" maxlength="24" class="w-full rounded-xl bg-zinc-900/90 border border-white/10 pl-10 pr-4 py-3 text-sm font-mono uppercase tracking-[0.14em] text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/60 transition" placeholder="SHY-4K9" />
+          </div>
+        </div>
+
+        <!-- Pre-Join Media Toggles -->
+        <div>
+          <div class="text-[11px] font-medium text-zinc-400 uppercase tracking-wider mb-1.5">Default Share Options</div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="lobby-toggle-cam" type="button" data-active="false" class="toggle-pill flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition">
+              <i data-lucide="video" class="w-3.5 h-3.5"></i>
+              <span>Camera Off</span>
+            </button>
+            <button id="lobby-toggle-mic" type="button" data-active="false" class="toggle-pill flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition">
+              <i data-lucide="mic" class="w-3.5 h-3.5"></i>
+              <span>Mic Off</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Primary Action Button -->
+        <button id="lobby-primary-btn" type="button" class="w-full inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-600/25">
+          <i id="lobby-primary-icon" data-lucide="arrow-right" class="w-4 h-4"></i>
+          <span id="lobby-primary-label">Enter Room</span>
+        </button>
+
+        <!-- Recent Rooms -->
+        <div id="recent-rooms-wrapper" class="hidden pt-3 border-t border-white/[0.07]">
+          <div class="text-[10px] font-medium text-zinc-500 uppercase tracking-wider mb-2">Recent Rooms</div>
+          <div id="recent-rooms-list" class="flex flex-wrap gap-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Subtle Feature Strip -->
+      <div class="mt-8 grid grid-cols-3 gap-4 sm:gap-8 max-w-md w-full text-center">
+        <div class="space-y-1">
+          <div class="w-8 h-8 rounded-lg bg-white/[0.04] border border-white/[0.07] mx-auto flex items-center justify-center text-indigo-400">
+            <i data-lucide="monitor-up" class="w-4 h-4"></i>
+          </div>
+          <div class="text-[11px] font-medium text-zinc-300">HD P2P Video</div>
+        </div>
+        <div class="space-y-1">
+          <div class="w-8 h-8 rounded-lg bg-white/[0.04] border border-white/[0.07] mx-auto flex items-center justify-center text-violet-400">
+            <i data-lucide="video" class="w-4 h-4"></i>
+          </div>
+          <div class="text-[11px] font-medium text-zinc-300">Cam &amp; Mic Mix</div>
+        </div>
+        <div class="space-y-1">
+          <div class="w-8 h-8 rounded-lg bg-white/[0.04] border border-white/[0.07] mx-auto flex items-center justify-center text-emerald-400">
+            <i data-lucide="circle-dot" class="w-4 h-4"></i>
+          </div>
+          <div class="text-[11px] font-medium text-zinc-300">Local Recording</div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ROOM VIEW -->
+  <div id="room-view" class="hidden flex-1 flex flex-col h-screen max-h-screen overflow-hidden bg-[#060608]">
+    <!-- Sleek Minimal Top Bar -->
+    <header class="h-14 shrink-0 px-3 sm:px-5 border-b border-white/[0.06] bg-zinc-950/95 backdrop-blur flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shrink-0">
+          <svg viewBox="0 0 24 24" class="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2.5"></rect>
+            <path d="M8 21h8"></path>
+            <path d="M12 17v4"></path>
+            <path d="M9 10l3-3 3 3"></path>
+            <path d="M12 7v6"></path>
+          </svg>
+        </div>
+        <span class="font-semibold text-sm hidden sm:inline text-white">Shary</span>
+        <span class="text-zinc-800 hidden sm:inline">/</span>
+        <button id="copy-room-top-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono font-semibold text-zinc-100 transition truncate" title="Copy room code">
+          <span id="active-room-code">ROOM</span>
+          <i data-lucide="copy" class="w-3 h-3 text-zinc-400"></i>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <!-- Active Recording Indicator (Top Bar) -->
+        <div id="top-rec-pill" class="hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold bg-red-500/15 text-red-300 border border-red-500/30">
+          <span class="w-2 h-2 rounded-full bg-red-500 rec-dot"></span>
+          <span id="top-rec-timer">00:00</span>
+        </div>
+
+        <div id="connection-status-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/20">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="connection-status-text">Connecting...</span>
+        </div>
+
+        <button id="top-participants-btn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs text-zinc-200 transition">
+          <i data-lucide="users" class="w-3.5 h-3.5 text-zinc-400"></i>
+          <span id="participant-count-top">1</span>
+        </button>
+
+        <button id="open-settings-room-btn" type="button" class="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-400 hover:text-white transition" title="Settings">
+          <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 flex min-h-0 overflow-hidden relative">
+      <!-- Stage Column -->
+      <div class="flex-1 flex flex-col min-w-0 bg-[#050507] relative">
+        <!-- Main Video Stage -->
+        <div id="video-stage" class="video-stage flex-1 relative flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+          <video id="main-video" autoplay playsinline class="hidden w-full h-full rounded-2xl border border-white/[0.08] shadow-2xl bg-black"></video>
+
+          <!-- Overlay Info Pills -->
+          <div id="stage-overlay" class="hidden absolute top-5 left-5 right-5 flex items-center justify-between pointer-events-none">
+            <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-xs">
+              <span class="w-2 h-2 rounded-full bg-red-500 rec-dot"></span>
+              <span id="stage-presenter-name" class="font-semibold text-white">Presenter</span>
+              <span id="stage-stream-tag" class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/10 text-zinc-200">LIVE</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div id="stage-badges" class="hidden sm:flex items-center gap-1.5"></div>
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/10 text-[11px] font-mono text-zinc-300">
+                <span id="stage-resolution">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Clean Empty Stage -->
+          <div id="empty-stage" class="flex flex-col items-center justify-center text-center max-w-md px-6 py-10">
+            <div class="w-16 h-16 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mb-5 shadow-inner">
+              <i data-lucide="monitor-up" class="w-7 h-7 text-indigo-400"></i>
+            </div>
+            <h2 class="text-xl font-bold text-white tracking-tight">Ready to present</h2>
+            <p class="text-sm text-zinc-400 mt-2 leading-relaxed">
+              Share your screen, add a camera bubble and microphone, or invite others to <span id="empty-room-name" class="font-mono text-zinc-200">this room</span>.
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-2.5 mt-6">
+              <button id="empty-share-btn" type="button" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition shadow-lg shadow-indigo-600/25">
+                <i data-lucide="screen-share" class="w-4 h-4"></i>
+                Share Screen
+              </button>
+              <button id="empty-demo-btn" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium bg-white/[0.05] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition">
+                <i data-lucide="sparkles" class="w-4 h-4 text-amber-400"></i>
+                Test Stream
+              </button>
+            </div>
+            <button id="empty-copy-btn" type="button" class="mt-4 inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white transition">
+              <i data-lucide="link" class="w-3.5 h-3.5"></i>
+              Copy room invite link
+            </button>
+          </div>
+        </div>
+
+        <!-- Thumbnail Strip (multiple streams) -->
+        <div id="thumbnail-strip" class="hidden shrink-0 px-3 sm:px-5 pb-2 flex items-center gap-2.5 overflow-x-auto"></div>
+
+        <!-- Floating Studio Control Dock -->
+        <div class="shrink-0 px-3 pb-3.5 pt-1 flex items-center justify-center">
+          <div class="glass-dock rounded-2xl px-2 sm:px-2.5 py-2 flex items-center gap-1 sm:gap-1.5 max-w-full overflow-x-auto">
+            <!-- Share / Stop -->
+            <button id="toggle-share-btn" type="button" class="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition whitespace-nowrap">
+              <i id="toggle-share-icon" data-lucide="screen-share" class="w-4 h-4"></i>
+              <span id="toggle-share-label">Share</span>
+            </button>
+
+            <!-- Live Microphone Toggle -->
+            <button id="toggle-mic-btn" type="button" title="Toggle microphone" class="inline-flex items-center justify-center gap-1.5 p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.07] transition">
+              <i id="toggle-mic-icon" data-lucide="mic-off" class="w-4 h-4"></i>
+            </button>
+
+            <!-- Live Camera Bubble Toggle -->
+            <button id="toggle-cam-btn" type="button" title="Toggle camera overlay" class="inline-flex items-center justify-center gap-1.5 p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.07] transition">
+              <i id="toggle-cam-icon" data-lucide="video-off" class="w-4 h-4"></i>
+            </button>
+
+            <div class="w-px h-6 bg-white/10 mx-0.5"></div>
+
+            <!-- Record Screen Controls -->
+            <button id="toggle-record-btn" type="button" title="Record active screen" class="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.07] text-xs font-medium transition whitespace-nowrap">
+              <i id="toggle-record-icon" data-lucide="circle-dot" class="w-4 h-4 text-red-400"></i>
+              <span id="toggle-record-label" class="hidden sm:inline">Record</span>
+            </button>
+
+            <button id="pause-record-btn" type="button" title="Pause / Resume recording" class="hidden p-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition">
+              <i id="pause-record-icon" data-lucide="pause" class="w-4 h-4"></i>
+            </button>
+
+            <div class="w-px h-6 bg-white/10 mx-0.5"></div>
+
+            <!-- Viewer Audio Mute -->
+            <button id="toggle-mute-btn" type="button" title="Mute / Unmute viewer speaker" class="p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.07] transition">
+              <i id="toggle-mute-icon" data-lucide="volume-2" class="w-4 h-4"></i>
+            </button>
+
+            <!-- Fullscreen -->
+            <button id="fullscreen-btn" type="button" title="Fullscreen" class="p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.07] transition">
+              <i data-lucide="maximize-2" class="w-4 h-4"></i>
+            </button>
+
+            <!-- PiP -->
+            <button id="pip-btn" type="button" title="Picture-in-Picture" class="p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.07] transition hidden md:inline-flex">
+              <i data-lucide="picture-in-picture-2" class="w-4 h-4"></i>
+            </button>
+
+            <!-- Panel -->
+            <button id="toggle-sidebar-btn" type="button" title="Toggle side panel" class="p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.07] transition">
+              <i data-lucide="panel-right" class="w-4 h-4"></i>
+            </button>
+
+            <!-- Invite Link -->
+            <button id="copy-invite-btn" type="button" title="Copy invite link" class="p-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.07] transition">
+              <i data-lucide="link" class="w-4 h-4"></i>
+            </button>
+
+            <!-- Leave -->
+            <button id="leave-room-btn" type="button" title="Leave room" class="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold transition ml-0.5">
+              <i data-lucide="phone-off" class="w-4 h-4"></i>
+              <span class="hidden sm:inline">Leave</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Drawer Sidebar -->
+      <aside id="room-sidebar" class="w-80 max-w-[90vw] shrink-0 border-l border-white/[0.06] bg-zinc-950 flex flex-col absolute sm:relative right-0 top-0 bottom-0 z-20 transition-transform duration-200">
+        <div class="h-12 shrink-0 px-2 border-b border-white/[0.06] flex items-center gap-1">
+          <button data-tab="participants" type="button" class="sidebar-tab flex-1 py-1.5 rounded-lg text-xs font-semibold bg-white/[0.08] text-white transition flex items-center justify-center gap-1.5">
+            <i data-lucide="users" class="w-3.5 h-3.5"></i>
+            People
+          </button>
+          <button data-tab="chat" type="button" class="sidebar-tab flex-1 py-1.5 rounded-lg text-xs font-semibold text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04] transition flex items-center justify-center gap-1.5 relative">
+            <i data-lucide="message-square" class="w-3.5 h-3.5"></i>
+            Chat
+            <span id="chat-unread-dot" class="hidden w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
+          </button>
+          <button data-tab="logs" type="button" class="sidebar-tab flex-1 py-1.5 rounded-lg text-xs font-semibold text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04] transition flex items-center justify-center gap-1.5">
+            <i data-lucide="activity" class="w-3.5 h-3.5"></i>
+            Logs
+          </button>
+          <button id="close-sidebar-mobile-btn" type="button" class="sm:hidden p-1.5 rounded-lg text-zinc-400 hover:text-white">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- Participants Tab -->
+        <div id="tab-participants" class="flex-1 overflow-y-auto p-3 space-y-2">
+          <div class="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider px-1 mb-1">In this room</div>
+          <div id="participants-list" class="space-y-1.5"></div>
+        </div>
+
+        <!-- Chat Tab -->
+        <div id="tab-chat" class="hidden flex-1 flex flex-col min-h-0">
+          <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-2.5">
+            <div class="text-center text-[11px] text-zinc-500 py-6">Messages are broadcast live via Supabase Realtime.</div>
+          </div>
+          <form id="chat-form" class="p-2.5 border-t border-white/[0.06] flex items-center gap-2 shrink-0">
+            <input id="chat-input" type="text" maxlength="400" placeholder="Send a message..." class="flex-1 rounded-xl bg-zinc-900 border border-white/[0.08] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50" />
+            <button type="submit" class="p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition">
+              <i data-lucide="send" class="w-4 h-4"></i>
+            </button>
+          </form>
+        </div>
+
+        <!-- Logs Tab -->
+        <div id="tab-logs" class="hidden flex-1 flex flex-col min-h-0">
+          <div class="px-3 py-2 border-b border-white/[0.06] flex items-center justify-between text-[11px]">
+            <span class="text-zinc-400">Realtime &amp; WebRTC diagnostics</span>
+            <button id="clear-logs-btn" type="button" class="text-zinc-400 hover:text-white transition">Clear</button>
+          </div>
+          <div id="logs-list" class="flex-1 overflow-y-auto p-3 space-y-1.5 font-mono text-[11px] leading-relaxed"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const DEFAULT_SUPABASE_URL = 'https://rnlwrngfgvznndlekmrz.supabase.co';
+      const DEFAULT_SUPABASE_KEY = 'sb_publishable_mtI0_ZBvU_n5oRuqV58QHg_qJt3Gfyt';
+
+      const ICE_SERVERS = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' }
+      ];
+
+      const QUALITY_PRESETS = {
+        '720p30': { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+        '1080p30': { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } },
+        '1080p60': { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60, max: 60 } },
+        '1440p30': { width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 30, max: 30 } }
+      };
+
+      const STORAGE_KEYS = {
+        name: 'shary_display_name',
+        url: 'shary_supabase_url',
+        key: 'shary_supabase_key',
+        quality: 'shary_quality_preset',
+        audio: 'shary_include_audio',
+        camCorner: 'shary_cam_corner',
+        camCircle: 'shary_cam_circle',
+        recents: 'shary_recent_rooms'
+      };
+
+      function safeGet(key, fallback) {
+        try {
+          const val = localStorage.getItem(key);
+          return val !== null ? val : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+
+      function safeSet(key, val) {
+        try {
+          localStorage.setItem(key, val);
+        } catch (e) {}
+      }
+
+      function randomCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let out = 'SHY-';
+        for (let i = 0; i < 4; i++) out += chars[Math.floor(Math.random() * chars.length)];
+        return out;
+      }
+
+      function randomPeerId() {
+        return 'peer_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36).slice(-4);
+      }
+
+      function sanitizeRoomCode(raw) {
+        return String(raw || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+      }
+
+      function getInitials(name) {
+        const parts = String(name || 'U').trim().split(/\s+/);
+        if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return parts[0].slice(0, 2).toUpperCase();
+      }
+
+      function avatarColor(seed) {
+        const colors = [
+          'from-indigo-500 to-violet-600',
+          'from-emerald-500 to-teal-600',
+          'from-amber-500 to-orange-600',
+          'from-rose-500 to-pink-600',
+          'from-sky-500 to-blue-600',
+          'from-fuchsia-500 to-purple-600'
+        ];
+        let hash = 0;
+        for (let i = 0; i < String(seed).length; i++) hash = ((hash << 5) - hash) + String(seed).charCodeAt(i);
+        return colors[Math.abs(hash) % colors.length];
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function formatDuration(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        const h = Math.floor(m / 60);
+        if (h > 0) return String(h).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+        return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+      }
+
+      // App State
+      const state = {
+        peerId: randomPeerId(),
+        displayName: safeGet(STORAGE_KEYS.name, '') || ('Guest-' + Math.floor(1000 + Math.random() * 9000)),
+        supabaseUrl: safeGet(STORAGE_KEYS.url, DEFAULT_SUPABASE_URL) || DEFAULT_SUPABASE_URL,
+        supabaseKey: safeGet(STORAGE_KEYS.key, DEFAULT_SUPABASE_KEY) || DEFAULT_SUPABASE_KEY,
+        quality: safeGet(STORAGE_KEYS.quality, '1080p30'),
+        includeAudio: safeGet(STORAGE_KEYS.audio, 'true') !== 'false',
+        camCorner: safeGet(STORAGE_KEYS.camCorner, 'bottom-right'),
+        camCircle: safeGet(STORAGE_KEYS.camCircle, 'true') !== 'false',
+        lobbyMode: 'join',
+        defaultCam: false,
+        defaultMic: false,
+        shareModalMode: 'screen',
+        roomCode: null,
+        supabase: null,
+        channel: null,
+        channelConnected: false,
+        peers: new Map(),
+        peerConnections: new Map(),
+        // Local capture & composite state
+        rawScreenStream: null,
+        cameraStream: null,
+        micStream: null,
+        micEnabled: false,
+        camEnabled: false,
+        audioCtx: null,
+        compositeCanvas: null,
+        compositeInterval: null,
+        screenVideoEl: null,
+        camVideoEl: null,
+        demoInterval: null,
+        isLocalDemoStream: false,
+        localShareMode: 'screen', // 'screen' | 'camera' | 'test'
+        localStream: null, // Final stream sent over WebRTC & previewed locally
+        // Remote
+        remoteStreams: new Map(),
+        activeStreamPeerId: null,
+        viewerMuted: false,
+        // Recording state
+        mediaRecorder: null,
+        recordedChunks: [],
+        recordingActive: false,
+        recordingPaused: false,
+        recordingStartMs: 0,
+        recordingElapsedMs: 0,
+        recordingTimerInterval: null,
+        recordingBlobUrl: null,
+        // UI
+        activeTab: 'participants',
+        sidebarOpen: window.innerWidth >= 640,
+        chatMessages: [],
+        logs: [],
+        pendingIce: new Map()
+      };
+
+      const el = {
+        lobbyView: document.getElementById('lobby-view'),
+        roomView: document.getElementById('room-view'),
+        toastContainer: document.getElementById('toast-container'),
+        // Settings
+        settingsModal: document.getElementById('settings-modal'),
+        supabaseUrlInput: document.getElementById('supabase-url-input'),
+        supabaseKeyInput: document.getElementById('supabase-key-input'),
+        qualityPresetSelect: document.getElementById('quality-preset-select'),
+        camCornerSelect: document.getElementById('cam-corner-select'),
+        includeAudioCheckbox: document.getElementById('include-audio-checkbox'),
+        camCircleCheckbox: document.getElementById('cam-circle-checkbox'),
+        // Share Modal
+        shareModal: document.getElementById('share-modal'),
+        modalIncludeCamera: document.getElementById('modal-include-camera'),
+        modalIncludeMic: document.getElementById('modal-include-mic'),
+        modalIncludeSysaudio: document.getElementById('modal-include-sysaudio'),
+        shareOptCamRow: document.getElementById('share-opt-cam-row'),
+        shareOptSysaudioRow: document.getElementById('share-opt-sysaudio-row'),
+        // Recording Modal
+        recordingModal: document.getElementById('recording-modal'),
+        recordingPreviewVideo: document.getElementById('recording-preview-video'),
+        recordingMeta: document.getElementById('recording-meta'),
+        // Lobby
+        displayNameInput: document.getElementById('display-name-input'),
+        lobbyAvatarPreview: document.getElementById('lobby-avatar-preview'),
+        roomCodeInput: document.getElementById('room-code-input'),
+        lobbyTabJoin: document.getElementById('lobby-tab-join'),
+        lobbyTabCreate: document.getElementById('lobby-tab-create'),
+        lobbyToggleCam: document.getElementById('lobby-toggle-cam'),
+        lobbyToggleMic: document.getElementById('lobby-toggle-mic'),
+        lobbyPrimaryLabel: document.getElementById('lobby-primary-label'),
+        lobbyPrimaryIcon: document.getElementById('lobby-primary-icon'),
+        lobbyEndpointLabel: document.getElementById('lobby-endpoint-label'),
+        recentRoomsWrapper: document.getElementById('recent-rooms-wrapper'),
+        recentRoomsList: document.getElementById('recent-rooms-list'),
+        // Room Header
+        activeRoomCode: document.getElementById('active-room-code'),
+        emptyRoomName: document.getElementById('empty-room-name'),
+        topRecPill: document.getElementById('top-rec-pill'),
+        topRecTimer: document.getElementById('top-rec-timer'),
+        connectionStatusPill: document.getElementById('connection-status-pill'),
+        connectionStatusText: document.getElementById('connection-status-text'),
+        participantCountTop: document.getElementById('participant-count-top'),
+        // Stage
+        mainVideo: document.getElementById('main-video'),
+        stageOverlay: document.getElementById('stage-overlay'),
+        stagePresenterName: document.getElementById('stage-presenter-name'),
+        stageStreamTag: document.getElementById('stage-stream-tag'),
+        stageBadges: document.getElementById('stage-badges'),
+        stageResolution: document.getElementById('stage-resolution'),
+        emptyStage: document.getElementById('empty-stage'),
+        thumbnailStrip: document.getElementById('thumbnail-strip'),
+        videoStage: document.getElementById('video-stage'),
+        // Dock
+        toggleShareBtn: document.getElementById('toggle-share-btn'),
+        toggleShareIcon: document.getElementById('toggle-share-icon'),
+        toggleShareLabel: document.getElementById('toggle-share-label'),
+        toggleMicBtn: document.getElementById('toggle-mic-btn'),
+        toggleMicIcon: document.getElementById('toggle-mic-icon'),
+        toggleCamBtn: document.getElementById('toggle-cam-btn'),
+        toggleCamIcon: document.getElementById('toggle-cam-icon'),
+        toggleRecordBtn: document.getElementById('toggle-record-btn'),
+        toggleRecordIcon: document.getElementById('toggle-record-icon'),
+        toggleRecordLabel: document.getElementById('toggle-record-label'),
+        pauseRecordBtn: document.getElementById('pause-record-btn'),
+        pauseRecordIcon: document.getElementById('pause-record-icon'),
+        toggleMuteIcon: document.getElementById('toggle-mute-icon'),
+        // Sidebar
+        roomSidebar: document.getElementById('room-sidebar'),
+        participantsList: document.getElementById('participants-list'),
+        chatMessages: document.getElementById('chat-messages'),
+        chatForm: document.getElementById('chat-form'),
+        chatInput: document.getElementById('chat-input'),
+        chatUnreadDot: document.getElementById('chat-unread-dot'),
+        logsList: document.getElementById('logs-list')
+      };
+
+      function refreshIcons() {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+
+      function showToast(message, type) {
+        const colors = {
+          info: 'bg-zinc-900/95 border-zinc-700 text-zinc-100',
+          success: 'bg-emerald-950/95 border-emerald-700/70 text-emerald-100',
+          warn: 'bg-amber-950/95 border-amber-700/70 text-amber-100',
+          error: 'bg-red-950/95 border-red-700/70 text-red-100'
+        };
+        const iconName = type === 'success' ? 'check-circle-2' : type === 'error' ? 'alert-circle' : type === 'warn' ? 'alert-triangle' : 'info';
+        const toast = document.createElement('div');
+        toast.className = 'pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-xl text-xs leading-relaxed backdrop-blur transition-all duration-200 ' + (colors[type] || colors.info);
+        toast.innerHTML = `<i data-lucide="${iconName}" class="w-4 h-4 shrink-0 mt-0.5"></i><span>${escapeHtml(message)}</span>`;
+        el.toastContainer.appendChild(toast);
+        refreshIcons();
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(-6px)';
+          setTimeout(() => toast.remove(), 220);
+        }, 3500);
+      }
+
+      function addLog(message, level) {
+        const time = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        state.logs.push({ time, message, level: level || 'info' });
+        if (state.logs.length > 150) state.logs.shift();
+        renderLogs();
+      }
+
+      function renderLogs() {
+        const colorMap = {
+          info: 'text-zinc-300',
+          ok: 'text-emerald-400',
+          warn: 'text-amber-300',
+          err: 'text-red-400',
+          rtc: 'text-indigo-300'
+        };
+        el.logsList.innerHTML = state.logs.map((entry) =>
+          `<div class="${colorMap[entry.level] || 'text-zinc-300'}"><span class="text-zinc-600">[${entry.time}]</span> ${escapeHtml(entry.message)}</div>`
+        ).join('');
+        el.logsList.scrollTop = el.logsList.scrollHeight;
+      }
+
+      function copyText(text, successMsg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => {
+            showToast(successMsg || 'Copied!', 'success');
+          }).catch(() => fallbackCopy(text, successMsg));
+        } else {
+          fallbackCopy(text, successMsg);
+        }
+      }
+
+      function fallbackCopy(text, successMsg) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast(successMsg || 'Copied!', 'success');
+        } catch (e) {
+          showToast('Copy failed. Code: ' + text, 'warn');
+        }
+        ta.remove();
+      }
+
+      function getRecentRooms() {
+        try {
+          const parsed = JSON.parse(safeGet(STORAGE_KEYS.recents, '[]'));
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function saveRecentRoom(code) {
+        const list = getRecentRooms().filter((c) => c !== code);
+        list.unshift(code);
+        safeSet(STORAGE_KEYS.recents, JSON.stringify(list.slice(0, 5)));
+        renderRecentRooms();
+      }
+
+      function renderRecentRooms() {
+        const list = getRecentRooms();
+        if (!list.length) {
+          el.recentRoomsWrapper.classList.add('hidden');
+          return;
+        }
+        el.recentRoomsWrapper.classList.remove('hidden');
+        el.recentRoomsList.innerHTML = list.map((code) =>
+          `<button type="button" data-recent="${escapeHtml(code)}" class="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-mono text-zinc-200 transition">${escapeHtml(code)}</button>`
+        ).join('');
+      }
+
+      function updateLobbyAvatar() {
+        const name = el.displayNameInput.value.trim() || state.displayName;
+        el.lobbyAvatarPreview.textContent = getInitials(name);
+      }
+
+      function updateLobbyModeUI() {
+        const isJoin = state.lobbyMode === 'join';
+        el.lobbyTabJoin.className = 'py-2 rounded-lg text-xs font-semibold transition ' + (isJoin ? 'bg-zinc-800 text-white shadow' : 'text-zinc-400 hover:text-zinc-200');
+        el.lobbyTabCreate.className = 'py-2 rounded-lg text-xs font-semibold transition ' + (!isJoin ? 'bg-zinc-800 text-white shadow' : 'text-zinc-400 hover:text-zinc-200');
+        el.lobbyPrimaryLabel.textContent = isJoin ? 'Enter Room' : 'Create & Enter Room';
+        el.lobbyPrimaryIcon.setAttribute('data-lucide', isJoin ? 'arrow-right' : 'plus');
+        refreshIcons();
+      }
+
+      function updateLobbyMediaToggles() {
+        el.lobbyToggleCam.setAttribute('data-active', String(state.defaultCam));
+        el.lobbyToggleCam.innerHTML = `<i data-lucide="${state.defaultCam ? 'video' : 'video-off'}" class="w-3.5 h-3.5"></i><span>${state.defaultCam ? 'Camera On' : 'Camera Off'}</span>`;
+        el.lobbyToggleMic.setAttribute('data-active', String(state.defaultMic));
+        el.lobbyToggleMic.innerHTML = `<i data-lucide="${state.defaultMic ? 'mic' : 'mic-off'}" class="w-3.5 h-3.5"></i><span>${state.defaultMic ? 'Mic On' : 'Mic Off'}</span>`;
+        refreshIcons();
+      }
+
+      function updateConnectionPill(status, text) {
+        state.channelConnected = status === 'connected';
+        el.connectionStatusText.textContent = text;
+        el.connectionStatusPill.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ';
+        if (status === 'connected') {
+          el.connectionStatusPill.className += 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20';
+          el.connectionStatusPill.querySelector('span').className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+        } else if (status === 'error') {
+          el.connectionStatusPill.className += 'bg-red-500/10 text-red-300 border-red-500/20';
+          el.connectionStatusPill.querySelector('span').className = 'w-1.5 h-1.5 rounded-full bg-red-400';
+        } else {
+          el.connectionStatusPill.className += 'bg-amber-500/10 text-amber-300 border-amber-500/20';
+          el.connectionStatusPill.querySelector('span').className = 'w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse';
+        }
+      }
+
+      // Settings Modal
+      function openSettings() {
+        el.supabaseUrlInput.value = state.supabaseUrl;
+        el.supabaseKeyInput.value = state.supabaseKey;
+        el.qualityPresetSelect.value = state.quality;
+        el.camCornerSelect.value = state.camCorner;
+        el.includeAudioCheckbox.checked = state.includeAudio;
+        el.camCircleCheckbox.checked = state.camCircle;
+        el.settingsModal.classList.remove('hidden');
+        el.settingsModal.classList.add('flex');
+      }
+
+      function closeSettings() {
+        el.settingsModal.classList.add('hidden');
+        el.settingsModal.classList.remove('flex');
+      }
+
+      function saveSettings() {
+        const url = el.supabaseUrlInput.value.trim();
+        const key = el.supabaseKeyInput.value.trim();
+        if (!url || !url.startsWith('https://')) {
+          showToast('Please enter a valid https:// Supabase URL.', 'error');
+          return;
+        }
+        if (!key) {
+          showToast('Please enter a Supabase publishable key.', 'error');
+          return;
+        }
+        state.supabaseUrl = url;
+        state.supabaseKey = key;
+        state.quality = el.qualityPresetSelect.value;
+        state.camCorner = el.camCornerSelect.value;
+        state.includeAudio = el.includeAudioCheckbox.checked;
+        state.camCircle = el.camCircleCheckbox.checked;
+        safeSet(STORAGE_KEYS.url, state.supabaseUrl);
+        safeSet(STORAGE_KEYS.key, state.supabaseKey);
+        safeSet(STORAGE_KEYS.quality, state.quality);
+        safeSet(STORAGE_KEYS.camCorner, state.camCorner);
+        safeSet(STORAGE_KEYS.audio, String(state.includeAudio));
+        safeSet(STORAGE_KEYS.camCircle, String(state.camCircle));
+        updateEndpointLabel();
+        closeSettings();
+        showToast('Settings saved.', 'success');
+      }
+
+      function updateEndpointLabel() {
+        try {
+          el.lobbyEndpointLabel.textContent = new URL(state.supabaseUrl).host;
+        } catch (e) {
+          el.lobbyEndpointLabel.textContent = state.supabaseUrl;
+        }
+      }
+
+      // Share Modal
+      function openShareModal() {
+        state.shareModalMode = 'screen';
+        el.modalIncludeCamera.checked = state.defaultCam || state.camEnabled;
+        el.modalIncludeMic.checked = state.defaultMic || state.micEnabled;
+        el.modalIncludeSysaudio.checked = state.includeAudio;
+        updateShareModalModeUI();
+        el.shareModal.classList.remove('hidden');
+        el.shareModal.classList.add('flex');
+      }
+
+      function closeShareModal() {
+        el.shareModal.classList.add('hidden');
+        el.shareModal.classList.remove('flex');
+      }
+
+      function updateShareModalModeUI() {
+        const isScreen = state.shareModalMode === 'screen';
+        document.querySelectorAll('.share-mode-btn').forEach((btn) => {
+          const active = btn.dataset.mode === state.shareModalMode;
+          btn.className = 'share-mode-btn flex flex-col items-start gap-1.5 p-3.5 rounded-xl border text-left transition ' + (active ? 'border-indigo-500/50 bg-indigo-500/15' : 'border-white/10 bg-zinc-900/70 hover:border-white/20');
+          btn.querySelector('i').className = 'w-5 h-5 ' + (active ? 'text-indigo-300' : 'text-zinc-400');
+          btn.querySelector('.text-xs').className = 'text-xs font-semibold ' + (active ? 'text-white' : 'text-zinc-200');
+        });
+        el.shareOptCamRow.classList.toggle('hidden', !isScreen);
+        el.shareOptSysaudioRow.classList.toggle('hidden', !isScreen);
+      }
+
+      // Room Join / Leave
+      async function joinRoom(rawCode) {
+        const name = el.displayNameInput.value.trim() || state.displayName;
+        const code = sanitizeRoomCode(rawCode);
+        if (!code) {
+          showToast('Please enter a valid room code.', 'warn');
+          return;
+        }
+        state.displayName = name;
+        state.roomCode = code;
+        safeSet(STORAGE_KEYS.name, name);
+        saveRecentRoom(code);
+
+        try { window.location.hash = 'room=' + encodeURIComponent(code); } catch (e) {}
+
+        el.activeRoomCode.textContent = code;
+        el.emptyRoomName.textContent = code;
+        el.lobbyView.classList.add('hidden');
+        el.roomView.classList.remove('hidden');
+        el.roomView.classList.add('flex');
+        syncSidebarVisibility();
+
+        state.peers.clear();
+        state.remoteStreams.clear();
+        state.chatMessages = [];
+        state.logs = [];
+        el.chatMessages.innerHTML = '<div class="text-center text-[11px] text-zinc-500 py-4">Joined room <span class="font-mono text-zinc-300">' + escapeHtml(code) + '</span>. Messages are broadcast live.</div>';
+        updateMediaButtonsUI();
+        renderParticipants();
+        renderStage();
+
+        updateConnectionPill('connecting', 'Connecting...');
+        addLog(`Connecting to Supabase Realtime room ${code}...`, 'info');
+
+        if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+          updateConnectionPill('error', 'SDK missing');
+          addLog('Supabase JS SDK failed to load from CDN.', 'err');
+          showToast('Could not load Supabase SDK. Check your network.', 'error');
+          return;
+        }
+
+        try {
+          state.supabase = window.supabase.createClient(state.supabaseUrl, state.supabaseKey, {
+            realtime: { params: { eventsPerSecond: 20 } }
+          });
+
+          const channelName = 'shary-room-' + code.toLowerCase();
+          state.channel = state.supabase.channel(channelName, {
+            config: {
+              broadcast: { self: false },
+              presence: { key: state.peerId }
+            }
+          });
+
+          state.channel.on('presence', { event: 'sync' }, () => {
+            const presenceState = state.channel.presenceState();
+            const nextPeers = new Map();
+            Object.keys(presenceState).forEach((key) => {
+              const entries = presenceState[key];
+              if (entries && entries.length) {
+                const latest = entries[entries.length - 1];
+                nextPeers.set(latest.peerId || key, {
+                  peerId: latest.peerId || key,
+                  name: latest.name || 'Guest',
+                  isSharing: !!latest.isSharing,
+                  camEnabled: !!latest.camEnabled,
+                  micEnabled: !!latest.micEnabled,
+                  joinedAt: latest.joinedAt || Date.now()
+                });
+              }
+            });
+            state.peers = nextPeers;
+            renderParticipants();
+          });
+
+          state.channel.on('presence', { event: 'join' }, ({ newPresences }) => {
+            (newPresences || []).forEach((p) => {
+              if (p.peerId && p.peerId !== state.peerId) {
+                addLog(`${p.name || p.peerId} joined the room.`, 'ok');
+                if (state.localStream) {
+                  createOfferForPeer(p.peerId);
+                }
+              }
+            });
+          });
+
+          state.channel.on('presence', { event: 'leave' }, ({ leftPresences }) => {
+            (leftPresences || []).forEach((p) => {
+              if (p.peerId && p.peerId !== state.peerId) {
+                addLog(`${p.name || p.peerId} left the room.`, 'warn');
+                cleanupPeer(p.peerId);
+              }
+            });
+          });
+
+          state.channel.on('broadcast', { event: 'rtc-offer' }, ({ payload }) => handleOffer(payload));
+          state.channel.on('broadcast', { event: 'rtc-answer' }, ({ payload }) => handleAnswer(payload));
+          state.channel.on('broadcast', { event: 'rtc-ice' }, ({ payload }) => handleIceCandidate(payload));
+          state.channel.on('broadcast', { event: 'request-stream' }, ({ payload }) => {
+            if (payload && payload.from && payload.from !== state.peerId && state.localStream) {
+              addLog(`Stream requested by ${peerName(payload.from)}`, 'rtc');
+              createOfferForPeer(payload.from);
+            }
+          });
+          state.channel.on('broadcast', { event: 'stream-stopped' }, ({ payload }) => {
+            if (payload && payload.from) {
+              removeRemoteStream(payload.from);
+            }
+          });
+          state.channel.on('broadcast', { event: 'chat-message' }, ({ payload }) => {
+            if (payload && payload.text) appendChatMessage(payload, false);
+          });
+
+          state.channel.subscribe(async (status, err) => {
+            if (status === 'SUBSCRIBED') {
+              updateConnectionPill('connected', 'Live');
+              addLog(`Subscribed to channel ${channelName}`, 'ok');
+              await trackPresence();
+              sendBroadcast('request-stream', { from: state.peerId });
+              showToast(`Joined room ${code}`, 'success');
+            } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+              updateConnectionPill('error', 'Error');
+              addLog(`Channel status: ${status}` + (err ? ' — ' + err.message : ''), 'err');
+              showToast('Supabase Realtime connection error. Check Logs tab.', 'error');
+            } else if (status === 'CLOSED') {
+              updateConnectionPill('connecting', 'Closed');
+              addLog('Channel closed.', 'warn');
+            }
+          });
+        } catch (err) {
+          updateConnectionPill('error', 'Failed');
+          addLog('Failed to connect: ' + (err && err.message ? err.message : String(err)), 'err');
+          showToast('Could not connect to Supabase Realtime.', 'error');
+        }
+      }
+
+      async function trackPresence() {
+        if (!state.channel) return;
+        try {
+          await state.channel.track({
+            peerId: state.peerId,
+            name: state.displayName,
+            isSharing: !!state.localStream,
+            camEnabled: state.camEnabled,
+            micEnabled: state.micEnabled,
+            joinedAt: Date.now()
+          });
+        } catch (e) {
+          addLog('Presence track warning: ' + (e.message || e), 'warn');
+        }
+      }
+
+      function sendBroadcast(event, payload) {
+        if (!state.channel || !state.channelConnected) return;
+        state.channel.send({ type: 'broadcast', event, payload }).catch((err) => {
+          addLog(`Broadcast ${event} failed: ${err.message || err}`, 'err');
+        });
+      }
+
+      function peerName(id) {
+        if (id === state.peerId || id === 'local') return state.displayName + ' (You)';
+        const p = state.peers.get(id);
+        return p ? p.name : id.slice(0, 8);
+      }
+
+      // WebRTC
+      function createPeerConnection(remotePeerId) {
+        const existing = state.peerConnections.get(remotePeerId);
+        if (existing) {
+          try { existing.close(); } catch (e) {}
+          state.peerConnections.delete(remotePeerId);
+        }
+        const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+
+        pc.onicecandidate = (evt) => {
+          if (evt.candidate) {
+            sendBroadcast('rtc-ice', {
+              from: state.peerId,
+              to: remotePeerId,
+              candidate: evt.candidate.toJSON ? evt.candidate.toJSON() : evt.candidate
+            });
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          addLog(`Peer ${peerName(remotePeerId)}: ${pc.connectionState}`, pc.connectionState === 'connected' ? 'ok' : 'rtc');
+          if ((pc.connectionState === 'failed' || pc.connectionState === 'closed') && !state.localStream) {
+            removeRemoteStream(remotePeerId);
+          }
+        };
+
+        pc.ontrack = (evt) => {
+          const stream = evt.streams && evt.streams[0];
+          if (!stream) return;
+          addLog(`Receiving live stream from ${peerName(remotePeerId)}`, 'ok');
+          state.remoteStreams.set(remotePeerId, stream);
+          if (!state.activeStreamPeerId) state.activeStreamPeerId = remotePeerId;
+          stream.getTracks().forEach((t) => { t.onended = () => removeRemoteStream(remotePeerId); });
+          renderParticipants();
+          renderStage();
+        };
+
+        state.peerConnections.set(remotePeerId, pc);
+        return pc;
+      }
+
+      async function createOfferForPeer(remotePeerId) {
+        if (!state.localStream) return;
+        try {
+          const pc = createPeerConnection(remotePeerId);
+          state.localStream.getTracks().forEach((track) => pc.addTrack(track, state.localStream));
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          sendBroadcast('rtc-offer', { from: state.peerId, to: remotePeerId, sdp: offer });
+          addLog(`Sent offer to ${peerName(remotePeerId)}`, 'rtc');
+        } catch (err) {
+          addLog(`Offer error: ${err.message || err}`, 'err');
+        }
+      }
+
+      async function handleOffer(payload) {
+        if (!payload || payload.to !== state.peerId || !payload.from) return;
+        const from = payload.from;
+        try {
+          const pc = createPeerConnection(from);
+          await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          await flushPendingIce(from, pc);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          sendBroadcast('rtc-answer', { from: state.peerId, to: from, sdp: answer });
+          addLog(`Answered offer from ${peerName(from)}`, 'rtc');
+        } catch (err) {
+          addLog(`Handle offer error: ${err.message || err}`, 'err');
+        }
+      }
+
+      async function handleAnswer(payload) {
+        if (!payload || payload.to !== state.peerId || !payload.from) return;
+        const pc = state.peerConnections.get(payload.from);
+        if (!pc) return;
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+          await flushPendingIce(payload.from, pc);
+          addLog(`Connected with ${peerName(payload.from)}`, 'ok');
+        } catch (err) {
+          addLog(`Handle answer error: ${err.message || err}`, 'err');
+        }
+      }
+
+      async function handleIceCandidate(payload) {
+        if (!payload || payload.to !== state.peerId || !payload.from || !payload.candidate) return;
+        const pc = state.peerConnections.get(payload.from);
+        if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+          try { await pc.addIceCandidate(new RTCIceCandidate(payload.candidate)); } catch (e) {}
+        } else {
+          const queue = state.pendingIce.get(payload.from) || [];
+          queue.push(payload.candidate);
+          state.pendingIce.set(payload.from, queue);
+        }
+      }
+
+      async function flushPendingIce(peerId, pc) {
+        const queue = state.pendingIce.get(peerId);
+        if (!queue || !queue.length) return;
+        state.pendingIce.delete(peerId);
+        for (const c of queue) {
+          try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch (e) {}
+        }
+      }
+
+      function removeRemoteStream(peerId) {
+        if (!state.remoteStreams.has(peerId)) return;
+        state.remoteStreams.delete(peerId);
+        if (state.activeStreamPeerId === peerId) pickNextActiveStream();
+        renderParticipants();
+        renderStage();
+      }
+
+      function cleanupPeer(peerId) {
+        const pc = state.peerConnections.get(peerId);
+        if (pc) {
+          try { pc.close(); } catch (e) {}
+          state.peerConnections.delete(peerId);
+        }
+        state.pendingIce.delete(peerId);
+        removeRemoteStream(peerId);
+      }
+
+      function pickNextActiveStream() {
+        if (state.remoteStreams.size > 0) {
+          state.activeStreamPeerId = state.remoteStreams.keys().next().value;
+        } else if (state.localStream) {
+          state.activeStreamPeerId = 'local';
+        } else {
+          state.activeStreamPeerId = null;
+        }
+      }
+
+      // Composite Screen + Camera Canvas + Mixed Audio Builder
+      function buildCompositeStream(screenStream, cameraStream, micStream) {
+        const videoTracks = screenStream.getVideoTracks();
+        const settings = (videoTracks[0] && videoTracks[0].getSettings) ? videoTracks[0].getSettings() : {};
+        const width = settings.width && settings.width >= 640 ? Math.min(settings.width, 1920) : 1280;
+        const height = settings.height && settings.height >= 360 ? Math.min(settings.height, 1080) : 720;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        state.compositeCanvas = canvas;
+
+        const sVid = document.createElement('video');
+        sVid.srcObject = screenStream;
+        sVid.muted = true;
+        sVid.playsInline = true;
+        sVid.play().catch(() => {});
+        state.screenVideoEl = sVid;
+
+        let cVid = null;
+        if (cameraStream) {
+          cVid = document.createElement('video');
+          cVid.srcObject = cameraStream;
+          cVid.muted = true;
+          cVid.playsInline = true;
+          cVid.play().catch(() => {});
+        }
+        state.camVideoEl = cVid;
+
+        const drawFrame = () => {
+          ctx.fillStyle = '#050507';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          // Draw screen preserving aspect ratio
+          if (state.screenVideoEl && state.screenVideoEl.readyState >= 2) {
+            const vw = state.screenVideoEl.videoWidth || canvas.width;
+            const vh = state.screenVideoEl.videoHeight || canvas.height;
+            const scale = Math.min(canvas.width / vw, canvas.height / vh);
+            const dw = vw * scale;
+            const dh = vh * scale;
+            ctx.drawImage(state.screenVideoEl, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+          }
+
+          // Draw Camera Bubble overlay if active
+          if (state.camEnabled && state.camVideoEl && state.camVideoEl.readyState >= 2) {
+            const margin = Math.round(canvas.width * 0.025);
+            const size = Math.round(Math.min(canvas.width, canvas.height) * 0.24);
+            let x = canvas.width - size - margin;
+            let y = canvas.height - size - margin;
+            if (state.camCorner === 'bottom-left') { x = margin; y = canvas.height - size - margin; }
+            else if (state.camCorner === 'top-right') { x = canvas.width - size - margin; y = margin; }
+            else if (state.camCorner === 'top-left') { x = margin; y = margin; }
+
+            ctx.save();
+            ctx.shadowColor = 'rgba(0,0,0,0.55)';
+            ctx.shadowBlur = 18;
+            ctx.beginPath();
+            if (state.camCircle) {
+              ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
+            } else {
+              const r = 18;
+              ctx.roundRect(x, y, size, size * 0.75, r);
+            }
+            ctx.closePath();
+            ctx.clip();
+
+            const cw = state.camVideoEl.videoWidth || 640;
+            const ch = state.camVideoEl.videoHeight || 480;
+            const boxH = state.camCircle ? size : size * 0.75;
+            const cScale = Math.max(size / cw, boxH / ch);
+            const dw = cw * cScale;
+            const dh = ch * cScale;
+            // Mirror camera bubble for natural presenter view
+            ctx.translate(x + size, y);
+            ctx.scale(-1, 1);
+            ctx.drawImage(state.camVideoEl, (size - dw) / 2, (boxH - dh) / 2, dw, dh);
+            ctx.restore();
+
+            // Crisp ring border
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            if (state.camCircle) {
+              ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
+            } else {
+              ctx.roundRect(x, y, size, size * 0.75, 18);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+        };
+
+        drawFrame();
+        if (state.compositeInterval) clearInterval(state.compositeInterval);
+        const targetFps = state.quality === '1080p60' ? 30 : 25;
+        state.compositeInterval = setInterval(drawFrame, 1000 / targetFps);
+
+        const outStream = canvas.captureStream(targetFps);
+        const mixedAudio = mixAudioTracks(screenStream, micStream);
+        mixedAudio.forEach((t) => outStream.addTrack(t));
+        return outStream;
+      }
+
+      function mixAudioTracks(screenStream, micStream) {
+        const screenAudio = screenStream ? screenStream.getAudioTracks() : [];
+        const micAudio = micStream ? micStream.getAudioTracks() : [];
+
+        if (screenAudio.length && !micAudio.length) return screenAudio;
+        if (!screenAudio.length && micAudio.length) return micAudio;
+        if (!screenAudio.length && !micAudio.length) return [];
+
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!state.audioCtx) state.audioCtx = new AudioCtx();
+          const dest = state.audioCtx.createMediaStreamDestination();
+          if (screenAudio.length) {
+            const sSrc = state.audioCtx.createMediaStreamSource(new MediaStream(screenAudio));
+            sSrc.connect(dest);
+          }
+          if (micAudio.length) {
+            const mSrc = state.audioCtx.createMediaStreamSource(new MediaStream(micAudio));
+            mSrc.connect(dest);
+          }
+          return dest.stream.getAudioTracks();
+        } catch (e) {
+          return micAudio.length ? micAudio : screenAudio;
+        }
+      }
+
+      // Start Presenting from Share Modal
+      async function startFromModal() {
+        const mode = state.shareModalMode;
+        const wantCam = mode === 'camera' || el.modalIncludeCamera.checked;
+        const wantMic = el.modalIncludeMic.checked;
+        const wantSysAudio = el.modalIncludeSysaudio.checked;
+        closeShareModal();
+
+        stopLocalShare();
+
+        let screenStream = null;
+        let cameraStream = null;
+        let micStream = null;
+
+        // 1. Acquire Screen (if screen mode)
+        if (mode === 'screen') {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+            showToast('Screen capture is not supported in this context. Try "Test Stream".', 'warn');
+            return;
+          }
+          const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS['1080p30'];
+          try {
+            screenStream = await navigator.mediaDevices.getDisplayMedia({
+              video: preset,
+              audio: wantSysAudio
+            });
+          } catch (err) {
+            if (err && err.name === 'NotAllowedError') {
+              showToast('Screen share canceled or permission denied.', 'info');
+            } else {
+              showToast('Screen capture error: ' + (err.message || err), 'error');
+            }
+            return;
+          }
+        }
+
+        // 2. Acquire Camera (optional overlay or camera-only)
+        if (wantCam) {
+          try {
+            cameraStream = await navigator.mediaDevices.getUserMedia({
+              video: { width: { ideal: mode === 'camera' ? 1280 : 640 }, height: { ideal: mode === 'camera' ? 720 : 480 }, facingMode: 'user' },
+              audio: false
+            });
+            state.cameraStream = cameraStream;
+            state.camEnabled = true;
+          } catch (err) {
+            showToast('Could not access camera. Continuing without camera.', 'warn');
+            addLog('Camera error: ' + (err.message || err), 'warn');
+            state.camEnabled = false;
+            if (mode === 'camera') return;
+          }
+        }
+
+        // 3. Acquire Microphone (optional)
+        if (wantMic) {
+          try {
+            micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            state.micStream = micStream;
+            state.micEnabled = true;
+          } catch (err) {
+            showToast('Could not access microphone. Continuing without mic.', 'warn');
+            addLog('Microphone error: ' + (err.message || err), 'warn');
+            state.micEnabled = false;
+          }
+        }
+
+        state.rawScreenStream = screenStream;
+        state.localShareMode = mode;
+
+        if (mode === 'camera' && cameraStream) {
+          const out = new MediaStream();
+          cameraStream.getVideoTracks().forEach((t) => out.addTrack(t));
+          if (micStream) micStream.getAudioTracks().forEach((t) => out.addTrack(t));
+          attachLocalStream(out, false);
+        } else if (screenStream) {
+          screenStream.getVideoTracks()[0].onended = () => stopLocalShare();
+          // Always composite through canvas if camera overlay is on so user can toggle live seamlessly
+          if (wantCam || micStream) {
+            const out = buildCompositeStream(screenStream, cameraStream, micStream);
+            attachLocalStream(out, false);
+          } else {
+            attachLocalStream(screenStream, false);
+          }
+        }
+      }
+
+      // Live toggle Camera overlay while sharing
+      async function toggleLiveCamera() {
+        if (!state.localStream) {
+          state.defaultCam = !state.defaultCam;
+          updateLobbyMediaToggles();
+          updateMediaButtonsUI();
+          showToast(state.defaultCam ? 'Camera enabled for next share.' : 'Camera disabled for next share.', 'info');
+          return;
+        }
+        if (state.camEnabled) {
+          state.camEnabled = false;
+          if (state.cameraStream) {
+            state.cameraStream.getTracks().forEach((t) => t.stop());
+            state.cameraStream = null;
+          }
+          if (state.camVideoEl) state.camVideoEl = null;
+          addLog('Camera overlay turned off.', 'info');
+        } else {
+          try {
+            const cam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false });
+            state.cameraStream = cam;
+            state.camEnabled = true;
+
+            // If we weren't compositing yet, switch cleanly to composite stream
+            if (!state.compositeInterval && state.rawScreenStream) {
+              const newOut = buildCompositeStream(state.rawScreenStream, cam, state.micStream);
+              replaceActiveVideoTrack(newOut);
+            } else {
+              const cVid = document.createElement('video');
+              cVid.srcObject = cam;
+              cVid.muted = true;
+              cVid.playsInline = true;
+              cVid.play().catch(() => {});
+              state.camVideoEl = cVid;
+            }
+            addLog('Camera overlay turned on.', 'ok');
+          } catch (err) {
+            showToast('Could not access camera: ' + (err.message || err), 'error');
+            return;
+          }
+        }
+        trackPresence();
+        updateMediaButtonsUI();
+        renderStage();
+      }
+
+      // Live toggle Microphone while sharing
+      async function toggleLiveMic() {
+        if (!state.localStream) {
+          state.defaultMic = !state.defaultMic;
+          updateLobbyMediaToggles();
+          updateMediaButtonsUI();
+          showToast(state.defaultMic ? 'Microphone enabled for next share.' : 'Microphone disabled for next share.', 'info');
+          return;
+        }
+        if (state.micStream && state.micStream.getAudioTracks().length) {
+          state.micEnabled = !state.micEnabled;
+          state.micStream.getAudioTracks().forEach((t) => { t.enabled = state.micEnabled; });
+          addLog(state.micEnabled ? 'Microphone unmuted.' : 'Microphone muted.', 'info');
+        } else {
+          try {
+            const mic = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+            state.micStream = mic;
+            state.micEnabled = true;
+            mic.getAudioTracks().forEach((t) => {
+              state.localStream.addTrack(t);
+              state.peerConnections.forEach((pc) => {
+                try { pc.addTrack(t, state.localStream); } catch (e) {}
+              });
+            });
+            addLog('Microphone added to live stream.', 'ok');
+          } catch (err) {
+            showToast('Could not access microphone: ' + (err.message || err), 'error');
+            return;
+          }
+        }
+        trackPresence();
+        updateMediaButtonsUI();
+        renderStage();
+      }
+
+      function replaceActiveVideoTrack(newStream) {
+        const newVideoTrack = newStream.getVideoTracks()[0];
+        if (!newVideoTrack) return;
+        state.peerConnections.forEach((pc) => {
+          const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+          if (sender) sender.replaceTrack(newVideoTrack).catch(() => {});
+        });
+        state.localStream = newStream;
+        renderStage();
+      }
+
+      // Synthetic Test Stream (works anywhere without permissions)
+      function startTestStream() {
+        closeShareModal();
+        stopLocalShare();
+        const canvas = document.createElement('canvas');
+        canvas.width = 1280;
+        canvas.height = 720;
+        const ctx = canvas.getContext('2d');
+        if (!ctx || typeof canvas.captureStream !== 'function') {
+          showToast('Canvas captureStream is not supported.', 'error');
+          return;
+        }
+        let frame = 0;
+        const draw = () => {
+          frame++;
+          const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+          grad.addColorStop(0, '#09090b');
+          grad.addColorStop(0.5, '#1e1b4b');
+          grad.addColorStop(1, '#09090b');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          const x1 = 420 + Math.sin(frame * 0.03) * 160;
+          const y1 = 330 + Math.cos(frame * 0.02) * 90;
+          const orb = ctx.createRadialGradient(x1, y1, 10, x1, y1, 240);
+          orb.addColorStop(0, 'rgba(99, 102, 241, 0.45)');
+          orb.addColorStop(1, 'rgba(99, 102, 241, 0)');
+          ctx.fillStyle = orb;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+          ctx.lineWidth = 1;
+          for (let x = 0; x < canvas.width; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+          for (let y = 0; y < canvas.height; y += 64) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 52px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Shary Studio Test Stream', canvas.width / 2, 310);
+
+          ctx.fillStyle = '#a5b4fc';
+          ctx.font = '600 26px monospace';
+          ctx.fillText('ROOM: ' + (state.roomCode || 'DEMO'), canvas.width / 2, 368);
+
+          ctx.fillStyle = '#e4e4e7';
+          ctx.font = '500 20px monospace';
+          ctx.fillText(new Date().toLocaleTimeString() + '  •  Frame #' + frame, canvas.width / 2, 422);
+        };
+        draw();
+        if (state.demoInterval) clearInterval(state.demoInterval);
+        state.demoInterval = setInterval(draw, 1000 / 15);
+        state.localShareMode = 'test';
+        attachLocalStream(canvas.captureStream(15), true);
+        showToast('Broadcasting synthetic test stream.', 'info');
+      }
+
+      function attachLocalStream(stream, isDemo) {
+        state.localStream = stream;
+        state.isLocalDemoStream = !!isDemo;
+        state.activeStreamPeerId = 'local';
+
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack && !isDemo) {
+          videoTrack.onended = () => stopLocalShare();
+        }
+
+        updateMediaButtonsUI();
+        trackPresence();
+        renderParticipants();
+        renderStage();
+        addLog(isDemo ? 'Started synthetic test stream.' : `Started ${state.localShareMode} broadcast (Cam: ${state.camEnabled ? 'on' : 'off'}, Mic: ${state.micEnabled ? 'on' : 'off'}).`, 'ok');
+
+        state.peers.forEach((_, peerId) => {
+          if (peerId !== state.peerId) createOfferForPeer(peerId);
+        });
+      }
+
+      function stopLocalShare() {
+        if (state.demoInterval) { clearInterval(state.demoInterval); state.demoInterval = null; }
+        if (state.compositeInterval) { clearInterval(state.compositeInterval); state.compositeInterval = null; }
+        if (state.rawScreenStream) { state.rawScreenStream.getTracks().forEach((t) => t.stop()); state.rawScreenStream = null; }
+        if (state.cameraStream) { state.cameraStream.getTracks().forEach((t) => t.stop()); state.cameraStream = null; }
+        if (state.micStream) { state.micStream.getTracks().forEach((t) => t.stop()); state.micStream = null; }
+        if (state.localStream) { state.localStream.getTracks().forEach((t) => t.stop()); state.localStream = null; }
+        state.screenVideoEl = null;
+        state.camVideoEl = null;
+        state.compositeCanvas = null;
+        state.camEnabled = false;
+        state.micEnabled = false;
+        state.isLocalDemoStream = false;
+
+        // Close sender PCs
+        state.peerConnections.forEach((pc, pid) => {
+          try {
+            if (pc.getSenders && pc.getSenders().length) {
+              pc.close();
+              state.peerConnections.delete(pid);
+            }
+          } catch (e) {}
+        });
+
+        sendBroadcast('stream-stopped', { from: state.peerId });
+        trackPresence();
+        updateMediaButtonsUI();
+        if (state.activeStreamPeerId === 'local') pickNextActiveStream();
+        renderParticipants();
+        renderStage();
+      }
+
+      function updateMediaButtonsUI() {
+        const sharing = !!state.localStream;
+        if (sharing) {
+          el.toggleShareBtn.className = 'inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-red-600 hover:bg-red-500 text-white transition whitespace-nowrap shadow-lg shadow-red-600/20';
+          el.toggleShareLabel.textContent = 'Stop';
+          el.toggleShareIcon.setAttribute('data-lucide', 'screen-share-off');
+        } else {
+          el.toggleShareBtn.className = 'inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition whitespace-nowrap';
+          el.toggleShareLabel.textContent = 'Share';
+          el.toggleShareIcon.setAttribute('data-lucide', 'screen-share');
+        }
+
+        const micOn = sharing ? state.micEnabled : state.defaultMic;
+        el.toggleMicBtn.className = 'inline-flex items-center justify-center gap-1.5 p-2.5 rounded-xl border transition ' + (micOn ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300' : 'bg-white/[0.04] hover:bg-white/[0.09] text-zinc-400 border-white/[0.07]');
+        el.toggleMicIcon.setAttribute('data-lucide', micOn ? 'mic' : 'mic-off');
+
+        const camOn = sharing ? state.camEnabled : state.defaultCam;
+        el.toggleCamBtn.className = 'inline-flex items-center justify-center gap-1.5 p-2.5 rounded-xl border transition ' + (camOn ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300' : 'bg-white/[0.04] hover:bg-white/[0.09] text-zinc-400 border-white/[0.07]');
+        el.toggleCamIcon.setAttribute('data-lucide', camOn ? 'video' : 'video-off');
+
+        refreshIcons();
+      }
+
+      // Recording (MediaRecorder on active stage stream)
+      function getSupportedMimeType() {
+        const types = [
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm;codecs=vp9',
+          'video/webm;codecs=vp8',
+          'video/webm'
+        ];
+        if (typeof MediaRecorder === 'undefined') return '';
+        for (const t of types) {
+          if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
+        }
+        return '';
+      }
+
+      function toggleRecording() {
+        if (state.recordingActive) {
+          stopRecording();
+        } else {
+          startRecording();
+        }
+      }
+
+      function startRecording() {
+        const activeStream = el.mainVideo.srcObject;
+        if (!activeStream) {
+          showToast('Start sharing or watch a stream before recording.', 'warn');
+          return;
+        }
+        if (typeof MediaRecorder === 'undefined') {
+          showToast('Recording (MediaRecorder) is not supported in this browser.', 'error');
+          return;
+        }
+
+        try {
+          const mimeType = getSupportedMimeType();
+          const options = mimeType ? { mimeType } : {};
+          state.recordedChunks = [];
+          const recorder = new MediaRecorder(activeStream, options);
+
+          recorder.ondataavailable = (evt) => {
+            if (evt.data && evt.data.size > 0) state.recordedChunks.push(evt.data);
+          };
+
+          recorder.onstop = () => {
+            clearInterval(state.recordingTimerInterval);
+            state.recordingTimerInterval = null;
+            state.recordingActive = false;
+            state.recordingPaused = false;
+            updateRecordingUI();
+
+            if (!state.recordedChunks.length) {
+              showToast('No video data was recorded.', 'warn');
+              return;
+            }
+            const blob = new Blob(state.recordedChunks, { type: mimeType || 'video/webm' });
+            if (state.recordingBlobUrl) URL.revokeObjectURL(state.recordingBlobUrl);
+            state.recordingBlobUrl = URL.createObjectURL(blob);
+            const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
+            const dur = formatDuration(state.recordingElapsedMs / 1000);
+            el.recordingPreviewVideo.src = state.recordingBlobUrl;
+            el.recordingMeta.textContent = `WebM • ${dur} • ${sizeMb} MB`;
+            el.recordingModal.classList.remove('hidden');
+            el.recordingModal.classList.add('flex');
+            addLog(`Recording saved (${dur}, ${sizeMb} MB).`, 'ok');
+          };
+
+          recorder.start(1000);
+          state.mediaRecorder = recorder;
+          state.recordingActive = true;
+          state.recordingPaused = false;
+          state.recordingStartMs = Date.now();
+          state.recordingElapsedMs = 0;
+
+          if (state.recordingTimerInterval) clearInterval(state.recordingTimerInterval);
+          state.recordingTimerInterval = setInterval(() => {
+            if (!state.recordingPaused) {
+              state.recordingElapsedMs += 250;
+              el.topRecTimer.textContent = formatDuration(state.recordingElapsedMs / 1000);
+            }
+          }, 250);
+
+          updateRecordingUI();
+          addLog('Started local screen recording.', 'ok');
+          showToast('Recording started.', 'success');
+        } catch (err) {
+          addLog('Recording failed: ' + (err.message || err), 'err');
+          showToast('Could not start recording: ' + (err.message || err), 'error');
+        }
+      }
+
+      function togglePauseRecording() {
+        if (!state.mediaRecorder || !state.recordingActive) return;
+        try {
+          if (state.recordingPaused) {
+            state.mediaRecorder.resume();
+            state.recordingPaused = false;
+            showToast('Recording resumed.', 'info');
+          } else {
+            state.mediaRecorder.pause();
+            state.recordingPaused = true;
+            showToast('Recording paused.', 'info');
+          }
+          updateRecordingUI();
+        } catch (e) {}
+      }
+
+      function stopRecording() {
+        if (state.mediaRecorder && state.recordingActive) {
+          try { state.mediaRecorder.stop(); } catch (e) {}
+        }
+      }
+
+      function updateRecordingUI() {
+        if (state.recordingActive) {
+          el.topRecPill.classList.remove('hidden');
+          el.pauseRecordBtn.classList.remove('hidden');
+          el.toggleRecordBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-red-600/25 hover:bg-red-600/35 text-red-200 border border-red-500/40 text-xs font-semibold transition whitespace-nowrap';
+          el.toggleRecordIcon.setAttribute('data-lucide', 'square');
+          el.toggleRecordLabel.textContent = 'Stop Rec';
+          el.pauseRecordIcon.setAttribute('data-lucide', state.recordingPaused ? 'play' : 'pause');
+          el.topRecTimer.textContent = formatDuration(state.recordingElapsedMs / 1000);
+        } else {
+          el.topRecPill.classList.add('hidden');
+          el.pauseRecordBtn.classList.add('hidden');
+          el.toggleRecordBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.07] text-xs font-medium transition whitespace-nowrap';
+          el.toggleRecordIcon.setAttribute('data-lucide', 'circle-dot');
+          el.toggleRecordLabel.textContent = 'Record';
+        }
+        refreshIcons();
+      }
+
+      function downloadRecording() {
+        if (!state.recordingBlobUrl) return;
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const a = document.createElement('a');
+        a.href = state.recordingBlobUrl;
+        a.download = `shary-${(state.roomCode || 'session').toLowerCase()}-${ts}.webm`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast('Recording download started.', 'success');
+      }
+
+      function closeRecordingModal() {
+        el.recordingModal.classList.add('hidden');
+        el.recordingModal.classList.remove('flex');
+        el.recordingPreviewVideo.pause();
+      }
+
+      // Render Stage & Thumbnails
+      function renderStage() {
+        const streams = [];
+        if (state.localStream) {
+          streams.push({ id: 'local', name: state.displayName + ' (You)', stream: state.localStream, isLocal: true });
+        }
+        state.remoteStreams.forEach((stream, id) => {
+          streams.push({ id, name: peerName(id), stream, isLocal: false });
+        });
+
+        if (streams.length === 0) {
+          el.mainVideo.classList.add('hidden');
+          el.mainVideo.srcObject = null;
+          el.stageOverlay.classList.add('hidden');
+          el.emptyStage.classList.remove('hidden');
+          el.thumbnailStrip.classList.add('hidden');
+          el.thumbnailStrip.innerHTML = '';
+          return;
+        }
+
+        let active = streams.find((s) => s.id === state.activeStreamPeerId);
+        if (!active) {
+          active = streams[0];
+          state.activeStreamPeerId = active.id;
+        }
+
+        el.emptyStage.classList.add('hidden');
+        el.mainVideo.classList.remove('hidden');
+        el.stageOverlay.classList.remove('hidden');
+
+        if (el.mainVideo.srcObject !== active.stream) {
+          el.mainVideo.srcObject = active.stream;
+        }
+        el.mainVideo.muted = active.isLocal || state.viewerMuted;
+        el.stagePresenterName.textContent = active.name;
+        el.stageStreamTag.textContent = active.isLocal && state.isLocalDemoStream ? 'TEST' : active.isLocal && state.localShareMode === 'camera' ? 'CAMERA' : 'LIVE';
+
+        // Presenter status badges
+        const badges = [];
+        if (active.isLocal) {
+          if (state.camEnabled) badges.push('<span class="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-medium text-indigo-200">CAM</span>');
+          if (state.micEnabled) badges.push('<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-[10px] font-medium text-emerald-200">MIC</span>');
+        }
+        el.stageBadges.innerHTML = badges.join('');
+
+        const updateRes = () => {
+          if (el.mainVideo.videoWidth && el.mainVideo.videoHeight) {
+            el.stageResolution.textContent = el.mainVideo.videoWidth + '×' + el.mainVideo.videoHeight;
+          } else {
+            el.stageResolution.textContent = '—';
+          }
+        };
+        el.mainVideo.onloadedmetadata = updateRes;
+        el.mainVideo.onresize = updateRes;
+        updateRes();
+
+        if (streams.length > 1) {
+          el.thumbnailStrip.classList.remove('hidden');
+          el.thumbnailStrip.innerHTML = '';
+          streams.forEach((item) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isSelected = item.id === active.id;
+            btn.className = 'relative shrink-0 w-40 h-24 rounded-xl overflow-hidden border-2 transition ' + (isSelected ? 'border-indigo-500 ring-2 ring-indigo-500/30' : 'border-white/10 hover:border-white/25');
+            const vid = document.createElement('video');
+            vid.autoplay = true;
+            vid.playsInline = true;
+            vid.muted = true;
+            vid.className = 'w-full h-full object-cover bg-black pointer-events-none';
+            vid.srcObject = item.stream;
+            const label = document.createElement('div');
+            label.className = 'absolute bottom-1 left-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-white truncate text-left';
+            label.textContent = item.name;
+            btn.appendChild(vid);
+            btn.appendChild(label);
+            btn.addEventListener('click', () => {
+              state.activeStreamPeerId = item.id;
+              renderStage();
+            });
+            el.thumbnailStrip.appendChild(btn);
+          });
+        } else {
+          el.thumbnailStrip.classList.add('hidden');
+          el.thumbnailStrip.innerHTML = '';
+        }
+      }
+
+      // Render Participants
+      function renderParticipants() {
+        const list = [{
+          peerId: state.peerId,
+          name: state.displayName,
+          isSelf: true,
+          isSharing: !!state.localStream,
+          camEnabled: state.camEnabled,
+          micEnabled: state.micEnabled
+        }];
+        state.peers.forEach((p) => {
+          if (p.peerId !== state.peerId) {
+            list.push({
+              peerId: p.peerId,
+              name: p.name,
+              isSelf: false,
+              isSharing: p.isSharing || state.remoteStreams.has(p.peerId),
+              camEnabled: !!p.camEnabled,
+              micEnabled: !!p.micEnabled
+            });
+          }
+        });
+
+        el.participantCountTop.textContent = String(list.length);
+        el.participantsList.innerHTML = list.map((p) => {
+          const initials = escapeHtml(getInitials(p.name));
+          const grad = avatarColor(p.peerId);
+          const hasStream = (p.isSelf && !!state.localStream) || state.remoteStreams.has(p.peerId);
+          const sub = p.isSharing ? 'Presenting' : 'Viewing';
+          return `
+            <div class="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-8 h-8 rounded-full bg-gradient-to-br ${grad} flex items-center justify-center text-[11px] font-bold text-white shrink-0 ${p.isSharing ? 'pulse-ring' : ''}">
+                  ${initials}
+                </div>
+                <div class="min-w-0">
+                  <div class="text-xs font-medium text-zinc-100 truncate">
+                    ${escapeHtml(p.name)} ${p.isSelf ? '<span class="text-zinc-500">(You)</span>' : ''}
+                  </div>
+                  <div class="flex items-center gap-1.5 text-[10px] ${p.isSharing ? 'text-red-400 font-medium' : 'text-zinc-500'}">
+                    <span>${sub}</span>
+                    ${p.camEnabled ? '<span class="text-indigo-300">• Cam</span>' : ''}
+                    ${p.micEnabled ? '<span class="text-emerald-300">• Mic</span>' : ''}
+                  </div>
+                </div>
+              </div>
+              ${hasStream ? `<button type="button" data-focus-stream="${p.isSelf ? 'local' : escapeHtml(p.peerId)}" class="px-2.5 py-1 rounded-lg bg-white/[0.07] hover:bg-indigo-600 text-[10px] font-semibold text-zinc-200 hover:text-white transition">Watch</button>` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Chat
+      function appendChatMessage(msg, isSelf) {
+        state.chatMessages.push({ ...msg, isSelf });
+        const time = new Date(msg.ts || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const bubble = document.createElement('div');
+        bubble.className = 'flex flex-col ' + (isSelf ? 'items-end' : 'items-start');
+        bubble.innerHTML = `
+          <div class="text-[10px] text-zinc-500 mb-0.5 px-1">${escapeHtml(isSelf ? 'You' : msg.name)} • ${time}</div>
+          <div class="max-w-[85%] px-3 py-2 rounded-2xl text-xs leading-relaxed break-words ${isSelf ? 'bg-indigo-600 text-white rounded-br-sm' : 'bg-white/[0.05] border border-white/[0.08] text-zinc-100 rounded-bl-sm'}">${escapeHtml(msg.text)}</div>
+        `;
+        el.chatMessages.appendChild(bubble);
+        el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
+        if (state.activeTab !== 'chat') el.chatUnreadDot.classList.remove('hidden');
+      }
+
+      function sendChatMessage(text) {
+        const clean = text.trim();
+        if (!clean) return;
+        const msg = {
+          id: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          from: state.peerId,
+          name: state.displayName,
+          text: clean,
+          ts: Date.now()
+        };
+        appendChatMessage(msg, true);
+        sendBroadcast('chat-message', msg);
+      }
+
+      function switchTab(tab) {
+        state.activeTab = tab;
+        document.querySelectorAll('.sidebar-tab').forEach((btn) => {
+          const active = btn.dataset.tab === tab;
+          btn.className = 'sidebar-tab flex-1 py-1.5 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 relative ' + (active ? 'bg-white/[0.08] text-white' : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]');
+        });
+        document.getElementById('tab-participants').classList.toggle('hidden', tab !== 'participants');
+        document.getElementById('tab-chat').classList.toggle('hidden', tab !== 'chat');
+        document.getElementById('tab-logs').classList.toggle('hidden', tab !== 'logs');
+        if (tab === 'chat') el.chatUnreadDot.classList.add('hidden');
+      }
+
+      function syncSidebarVisibility() {
+        if (state.sidebarOpen) {
+          el.roomSidebar.classList.remove('hidden');
+        } else {
+          el.roomSidebar.classList.add('hidden');
+        }
+      }
+
+      async function leaveRoom() {
+        if (state.recordingActive) stopRecording();
+        stopLocalShare();
+        state.peerConnections.forEach((pc) => { try { pc.close(); } catch (e) {} });
+        state.peerConnections.clear();
+        state.remoteStreams.clear();
+        state.pendingIce.clear();
+        state.peers.clear();
+        state.activeStreamPeerId = null;
+
+        if (state.channel) {
+          try { await state.channel.unsubscribe(); } catch (e) {}
+          try { if (state.supabase) state.supabase.removeChannel(state.channel); } catch (e) {}
+          state.channel = null;
+        }
+        state.channelConnected = false;
+        state.roomCode = null;
+        try { window.location.hash = ''; } catch (e) {}
+
+        el.roomView.classList.add('hidden');
+        el.roomView.classList.remove('flex');
+        el.lobbyView.classList.remove('hidden');
+        showToast('Left the room.', 'info');
+      }
+
+      function getInviteLink() {
+        try {
+          return window.location.href.split('#')[0] + '#room=' + encodeURIComponent(state.roomCode || '');
+        } catch (e) {
+          return state.roomCode || '';
+        }
+      }
+
+      // Wire events
+      document.getElementById('open-settings-lobby-btn').addEventListener('click', openSettings);
+      document.getElementById('open-settings-room-btn').addEventListener('click', openSettings);
+      document.getElementById('close-settings-btn').addEventListener('click', closeSettings);
+      document.getElementById('cancel-settings-btn').addEventListener('click', closeSettings);
+      document.getElementById('save-settings-btn').addEventListener('click', saveSettings);
+      document.getElementById('reset-settings-btn').addEventListener('click', () => {
+        el.supabaseUrlInput.value = DEFAULT_SUPABASE_URL;
+        el.supabaseKeyInput.value = DEFAULT_SUPABASE_KEY;
+        el.qualityPresetSelect.value = '1080p30';
+        el.camCornerSelect.value = 'bottom-right';
+        el.includeAudioCheckbox.checked = true;
+        el.camCircleCheckbox.checked = true;
+      });
+      el.settingsModal.addEventListener('click', (e) => { if (e.target === el.settingsModal) closeSettings(); });
+
+      // Share Modal events
+      document.getElementById('close-share-modal-btn').addEventListener('click', closeShareModal);
+      el.shareModal.addEventListener('click', (e) => { if (e.target === el.shareModal) closeShareModal(); });
+      document.getElementById('mode-screen-btn').addEventListener('click', () => { state.shareModalMode = 'screen'; updateShareModalModeUI(); });
+      document.getElementById('mode-camera-btn').addEventListener('click', () => { state.shareModalMode = 'camera'; updateShareModalModeUI(); });
+      document.getElementById('modal-go-live-btn').addEventListener('click', startFromModal);
+      document.getElementById('modal-start-test-btn').addEventListener('click', startTestStream);
+
+      // Recording Modal events
+      document.getElementById('close-recording-modal-btn').addEventListener('click', closeRecordingModal);
+      document.getElementById('download-recording-btn').addEventListener('click', downloadRecording);
+      document.getElementById('discard-recording-btn').addEventListener('click', () => {
+        if (state.recordingBlobUrl) {
+          URL.revokeObjectURL(state.recordingBlobUrl);
+          state.recordingBlobUrl = null;
+        }
+        el.recordingPreviewVideo.src = '';
+        closeRecordingModal();
+        showToast('Recording discarded.', 'info');
+      });
+
+      // Lobby events
+      el.displayNameInput.addEventListener('input', updateLobbyAvatar);
+      el.lobbyTabJoin.addEventListener('click', () => { state.lobbyMode = 'join'; updateLobbyModeUI(); });
+      el.lobbyTabCreate.addEventListener('click', () => {
+        state.lobbyMode = 'create';
+        el.roomCodeInput.value = randomCode();
+        updateLobbyModeUI();
+      });
+      el.lobbyToggleCam.addEventListener('click', () => { state.defaultCam = !state.defaultCam; updateLobbyMediaToggles(); });
+      el.lobbyToggleMic.addEventListener('click', () => { state.defaultMic = !state.defaultMic; updateLobbyMediaToggles(); });
+
+      document.getElementById('random-code-btn').addEventListener('click', () => { el.roomCodeInput.value = randomCode(); });
+      document.getElementById('lobby-primary-btn').addEventListener('click', () => {
+        const code = state.lobbyMode === 'create' ? (el.roomCodeInput.value.trim() || randomCode()) : (el.roomCodeInput.value.trim() || randomCode());
+        joinRoom(code);
+      });
+      el.roomCodeInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          joinRoom(el.roomCodeInput.value.trim() || randomCode());
+        }
+      });
+      el.recentRoomsList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-recent]');
+        if (!btn) return;
+        el.roomCodeInput.value = btn.dataset.recent;
+        joinRoom(btn.dataset.recent);
+      });
+
+      // Room actions
+      document.getElementById('copy-room-top-btn').addEventListener('click', () => copyText(state.roomCode, `Copied room code ${state.roomCode}`));
+      document.getElementById('copy-invite-btn').addEventListener('click', () => copyText(getInviteLink(), 'Invite link copied!'));
+      document.getElementById('empty-copy-btn').addEventListener('click', () => copyText(getInviteLink(), 'Invite link copied!'));
+      el.toggleShareBtn.addEventListener('click', () => { if (state.localStream) stopLocalShare(); else openShareModal(); });
+      document.getElementById('empty-share-btn').addEventListener('click', openShareModal);
+      document.getElementById('empty-demo-btn').addEventListener('click', startTestStream);
+      el.toggleMicBtn.addEventListener('click', toggleLiveMic);
+      el.toggleCamBtn.addEventListener('click', toggleLiveCamera);
+      el.toggleRecordBtn.addEventListener('click', toggleRecording);
+      el.pauseRecordBtn.addEventListener('click', togglePauseRecording);
+      document.getElementById('leave-room-btn').addEventListener('click', leaveRoom);
+
+      document.getElementById('toggle-mute-btn').addEventListener('click', () => {
+        state.viewerMuted = !state.viewerMuted;
+        el.toggleMuteIcon.setAttribute('data-lucide', state.viewerMuted ? 'volume-x' : 'volume-2');
+        refreshIcons();
+        renderStage();
+      });
+
+      document.getElementById('fullscreen-btn').addEventListener('click', () => {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        } else if (el.videoStage.requestFullscreen) {
+          el.videoStage.requestFullscreen().catch(() => showToast('Fullscreen is not available right now.', 'warn'));
+        }
+      });
+
+      document.getElementById('pip-btn').addEventListener('click', async () => {
+        if (!el.mainVideo.srcObject) {
+          showToast('Start or view a stream first.', 'info');
+          return;
+        }
+        try {
+          if (document.pictureInPictureElement) {
+            await document.exitPictureInPicture();
+          } else if (el.mainVideo.requestPictureInPicture) {
+            await el.mainVideo.requestPictureInPicture();
+          } else {
+            showToast('Picture-in-Picture is not supported here.', 'warn');
+          }
+        } catch (e) {
+          showToast('Could not toggle Picture-in-Picture.', 'warn');
+        }
+      });
+
+      document.getElementById('toggle-sidebar-btn').addEventListener('click', () => { state.sidebarOpen = !state.sidebarOpen; syncSidebarVisibility(); });
+      document.getElementById('top-participants-btn').addEventListener('click', () => { state.sidebarOpen = true; syncSidebarVisibility(); switchTab('participants'); });
+      document.getElementById('close-sidebar-mobile-btn').addEventListener('click', () => { state.sidebarOpen = false; syncSidebarVisibility(); });
+
+      document.querySelectorAll('.sidebar-tab').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      el.participantsList.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-focus-stream]');
+        if (!btn) return;
+        state.activeStreamPeerId = btn.dataset.focusStream;
+        renderStage();
+      });
+
+      el.chatForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        sendChatMessage(el.chatInput.value);
+        el.chatInput.value = '';
+      });
+
+      document.getElementById('clear-logs-btn').addEventListener('click', () => {
+        state.logs = [];
+        renderLogs();
+      });
+
+      // Init
+      el.displayNameInput.value = state.displayName;
+      updateLobbyAvatar();
+      updateLobbyModeUI();
+      updateLobbyMediaToggles();
+      updateEndpointLabel();
+      renderRecentRooms();
+
+      const hashMatch = (window.location.hash || '').match(/room=([A-Za-z0-9_-]+)/i);
+      el.roomCodeInput.value = (hashMatch && hashMatch[1]) ? sanitizeRoomCode(hashMatch[1]) : randomCode();
+
+      refreshIcons();
+    })();
+  </script>
+</body>
+</html>
