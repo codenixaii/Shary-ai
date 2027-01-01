@@ -154,7 +154,7 @@
           </div>
           <div>
             <h2 class="text-sm font-semibold text-white">Studio Settings</h2>
-            <p class="text-[11px] text-zinc-400">Supabase connection &amp; stream preferences</p>
+            <p class="text-[11px] text-zinc-400">Video quality, camera &amp; audio preferences</p>
           </div>
         </div>
         <button id="close-settings-btn" type="button" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition">
@@ -162,14 +162,6 @@
         </button>
       </div>
       <div class="p-6 space-y-4 text-sm">
-        <div>
-          <label for="supabase-url-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Supabase Project URL</label>
-          <input id="supabase-url-input" type="url" class="w-full rounded-xl bg-zinc-900/90 border border-white/10 px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/60" placeholder="https://your-project.supabase.co" />
-        </div>
-        <div>
-          <label for="supabase-key-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Supabase Publishable Key</label>
-          <input id="supabase-key-input" type="text" class="w-full rounded-xl bg-zinc-900/90 border border-white/10 px-3.5 py-2.5 text-zinc-100 placeholder-zinc-500 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500/60" placeholder="sb_publishable_..." />
-        </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label for="quality-preset-select" class="block text-xs font-medium text-zinc-400 mb-1.5">Capture Quality</label>
@@ -201,7 +193,7 @@
           </label>
         </div>
         <div class="rounded-xl bg-indigo-500/10 border border-indigo-500/20 p-3 text-xs text-indigo-200/90 leading-relaxed">
-          Signaling uses <strong>Supabase Realtime Broadcast &amp; Presence</strong> with no database tables required. Video, camera, and audio streams travel directly peer-to-peer.
+          Video, camera, and audio streams travel directly <strong>peer-to-peer</strong> between participants for low latency and privacy.
         </div>
       </div>
       <div class="flex items-center justify-between px-6 py-3.5 border-t border-white/[0.07] bg-black/25">
@@ -345,7 +337,7 @@
       <div class="flex items-center gap-2.5">
         <div class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-zinc-300">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-          <span id="lobby-endpoint-label">rnlwrngfgvznndlekmrz.supabase.co</span>
+          <span id="lobby-endpoint-label">Online</span>
         </div>
         <button id="open-settings-lobby-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-white transition">
           <i data-lucide="settings" class="w-3.5 h-3.5"></i>
@@ -647,7 +639,7 @@
         <!-- Chat Tab -->
         <div id="tab-chat" class="hidden flex-1 flex flex-col min-h-0">
           <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-2.5">
-            <div class="text-center text-[11px] text-zinc-500 py-6">Messages are broadcast live via Supabase Realtime.</div>
+            <div class="text-center text-[11px] text-zinc-500 py-6">Messages are delivered live to everyone in this room.</div>
           </div>
           <form id="chat-form" class="p-2.5 border-t border-white/[0.06] flex items-center gap-2 shrink-0">
             <input id="chat-input" type="text" maxlength="400" placeholder="Send a message..." class="flex-1 rounded-xl bg-zinc-900 border border-white/[0.08] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50" />
@@ -830,8 +822,6 @@
         toastContainer: document.getElementById('toast-container'),
         // Settings
         settingsModal: document.getElementById('settings-modal'),
-        supabaseUrlInput: document.getElementById('supabase-url-input'),
-        supabaseKeyInput: document.getElementById('supabase-key-input'),
         qualityPresetSelect: document.getElementById('quality-preset-select'),
         camCornerSelect: document.getElementById('cam-corner-select'),
         includeAudioCheckbox: document.getElementById('include-audio-checkbox'),
@@ -1043,8 +1033,6 @@
 
       // Settings Modal
       function openSettings() {
-        el.supabaseUrlInput.value = state.supabaseUrl;
-        el.supabaseKeyInput.value = state.supabaseKey;
         el.qualityPresetSelect.value = state.quality;
         el.camCornerSelect.value = state.camCorner;
         el.includeAudioCheckbox.checked = state.includeAudio;
@@ -1059,39 +1047,20 @@
       }
 
       function saveSettings() {
-        const url = el.supabaseUrlInput.value.trim();
-        const key = el.supabaseKeyInput.value.trim();
-        if (!url || !url.startsWith('https://')) {
-          showToast('Please enter a valid https:// Supabase URL.', 'error');
-          return;
-        }
-        if (!key) {
-          showToast('Please enter a Supabase publishable key.', 'error');
-          return;
-        }
-        state.supabaseUrl = url;
-        state.supabaseKey = key;
         state.quality = el.qualityPresetSelect.value;
         state.camCorner = el.camCornerSelect.value;
         state.includeAudio = el.includeAudioCheckbox.checked;
         state.camCircle = el.camCircleCheckbox.checked;
-        safeSet(STORAGE_KEYS.url, state.supabaseUrl);
-        safeSet(STORAGE_KEYS.key, state.supabaseKey);
         safeSet(STORAGE_KEYS.quality, state.quality);
         safeSet(STORAGE_KEYS.camCorner, state.camCorner);
         safeSet(STORAGE_KEYS.audio, String(state.includeAudio));
         safeSet(STORAGE_KEYS.camCircle, String(state.camCircle));
-        updateEndpointLabel();
         closeSettings();
         showToast('Settings saved.', 'success');
       }
 
       function updateEndpointLabel() {
-        try {
-          el.lobbyEndpointLabel.textContent = new URL(state.supabaseUrl).host;
-        } catch (e) {
-          el.lobbyEndpointLabel.textContent = state.supabaseUrl;
-        }
+        if (el.lobbyEndpointLabel) el.lobbyEndpointLabel.textContent = 'Online';
       }
 
       // Share Modal
@@ -1154,12 +1123,12 @@
         renderStage();
 
         updateConnectionPill('connecting', 'Connecting...');
-        addLog(`Connecting to Supabase Realtime room ${code}...`, 'info');
+        addLog(`Connecting to room ${code}...`, 'info');
 
         if (!window.supabase || typeof window.supabase.createClient !== 'function') {
           updateConnectionPill('error', 'SDK missing');
-          addLog('Supabase JS SDK failed to load from CDN.', 'err');
-          showToast('Could not load Supabase SDK. Check your network.', 'error');
+          addLog('Realtime SDK failed to load.', 'err');
+          showToast('Could not load room service. Check your network.', 'error');
           return;
         }
 
@@ -1245,7 +1214,7 @@
             } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
               updateConnectionPill('error', 'Error');
               addLog(`Channel status: ${status}` + (err ? ' — ' + err.message : ''), 'err');
-              showToast('Supabase Realtime connection error. Check Logs tab.', 'error');
+              showToast('Connection error. Check Logs tab.', 'error');
             } else if (status === 'CLOSED') {
               updateConnectionPill('connecting', 'Closed');
               addLog('Channel closed.', 'warn');
@@ -1254,7 +1223,7 @@
         } catch (err) {
           updateConnectionPill('error', 'Failed');
           addLog('Failed to connect: ' + (err && err.message ? err.message : String(err)), 'err');
-          showToast('Could not connect to Supabase Realtime.', 'error');
+          showToast('Could not connect to room service.', 'error');
         }
       }
 
@@ -1638,45 +1607,65 @@
         }
       }
 
+      async function requestDisplayStream(wantSysAudio) {
+        // Attempt 1: simple universally supported constraints (avoids OverconstrainedError)
+        try {
+          return await navigator.mediaDevices.getDisplayMedia({
+            video: { cursor: 'always' },
+            audio: !!wantSysAudio
+          });
+        } catch (err1) {
+          const name1 = err1 && err1.name ? err1.name : '';
+          // If user explicitly cancelled or policy blocked it, stop immediately
+          if (name1 === 'NotAllowedError' || name1 === 'SecurityError' || name1 === 'AbortError') {
+            throw err1;
+          }
+          // Attempt 2: video-only fallback (Firefox / Safari / Linux often reject audio: true on getDisplayMedia)
+          addLog(`Retrying screen share without audio (${name1})...`, 'warn');
+          return await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: false
+          });
+        }
+      }
+
       async function startFromModal() {
         const mode = state.shareModalMode;
         const wantCam = mode === 'camera' || el.modalIncludeCamera.checked;
         const wantMic = el.modalIncludeMic.checked;
         const wantSysAudio = el.modalIncludeSysaudio.checked;
 
-        stopLocalShare();
-
         let screenStream = null;
         let cameraStream = null;
         let micStream = null;
 
-        // 1. Capture Screen immediately inside user gesture
+        // 1. Capture Screen FIRST inside the fresh user gesture (before stopping existing streams or closing modal)
         if (mode === 'screen') {
           if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
             closeShareModal();
-            showPermissionHelp('Screen Share Unavailable', 'This browser context does not allow getDisplayMedia. Download and open shary.html directly in Chrome, Edge, or Firefox.');
+            showPermissionHelp('Screen Share Unavailable', 'This browser or device does not support screen capture (getDisplayMedia). Download and open shary.html in Chrome, Edge, or Firefox on desktop.');
             return;
           }
-          const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS['1080p30'];
           try {
-            screenStream = await navigator.mediaDevices.getDisplayMedia({
-              video: preset,
-              audio: wantSysAudio
-            });
+            screenStream = await requestDisplayStream(wantSysAudio);
           } catch (err) {
             closeShareModal();
-            const errName = err && err.name ? err.name : '';
-            addLog(`Screen share error (${errName}): ${err.message || err}`, 'err');
-            if (errName === 'SecurityError' || /permissions policy|disallowed/i.test(String(err.message || ''))) {
-              showPermissionHelp('Screen Share Blocked', 'This embedded preview blocks screen capture permissions. Download shary.html and open it in Chrome, Edge, or Firefox to share your real screen.');
+            const errName = err && err.name ? err.name : 'Error';
+            const errMsg = err && err.message ? err.message : String(err);
+            addLog(`Screen share failed [${errName}]: ${errMsg}`, 'err');
+            if (errName === 'SecurityError' || /permissions policy|display-capture|disallowed/i.test(errMsg)) {
+              showPermissionHelp('Screen Share Blocked Here', 'This embedded window blocks display-capture permissions even when camera works. Download shary.html and open it directly in Chrome, Edge, or Firefox to share your screen.');
             } else if (errName === 'NotAllowedError') {
-              showToast('Screen share canceled or permission denied.', 'warn');
+              showToast('Screen share permission denied or canceled.', 'warn');
             } else {
-              showToast('Screen capture error: ' + (err.message || err), 'error');
+              showToast(`Screen share error (${errName}): ${errMsg}`, 'error');
             }
             return;
           }
         }
+
+        // Safe to stop any previous share now that the new screen stream is captured
+        stopLocalShare();
 
         closeShareModal();
 
@@ -2382,8 +2371,6 @@
       document.getElementById('cancel-settings-btn').addEventListener('click', closeSettings);
       document.getElementById('save-settings-btn').addEventListener('click', saveSettings);
       document.getElementById('reset-settings-btn').addEventListener('click', () => {
-        el.supabaseUrlInput.value = DEFAULT_SUPABASE_URL;
-        el.supabaseKeyInput.value = DEFAULT_SUPABASE_KEY;
         el.qualityPresetSelect.value = '1080p30';
         el.camCornerSelect.value = 'bottom-right';
         el.includeAudioCheckbox.checked = true;
