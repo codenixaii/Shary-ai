@@ -513,6 +513,12 @@
             </div>
           </div>
 
+          <!-- Autoplay Unmute Prompt -->
+          <button id="autoplay-unmute-btn" type="button" class="hidden absolute bottom-5 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-indigo-600/95 hover:bg-indigo-500 text-white text-xs font-semibold shadow-2xl border border-indigo-400/40 backdrop-blur transition z-10">
+            <i data-lucide="volume-x" class="w-4 h-4"></i>
+            <span>Tap to unmute stream</span>
+          </button>
+
           <!-- Clean Empty Stage -->
           <div id="empty-stage" class="flex flex-col items-center justify-center text-center max-w-md px-6 py-10">
             <div class="w-16 h-16 rounded-2xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center mb-5 shadow-inner">
@@ -671,7 +677,11 @@
       const ICE_SERVERS = [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' }
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun3.l.google.com:19302' },
+        { urls: 'stun:stun4.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:global.stun.twilio.com:3478' }
       ];
 
       const QUALITY_PRESETS = {
@@ -1282,7 +1292,11 @@
           try { existing.close(); } catch (e) {}
           state.peerConnections.delete(remotePeerId);
         }
-        const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        const pc = new RTCPeerConnection({
+          iceServers: ICE_SERVERS,
+          iceTransportPolicy: 'all',
+          bundlePolicy: 'max-bundle'
+        });
 
         pc.onicecandidate = (evt) => {
           if (evt.candidate) {
@@ -1294,6 +1308,14 @@
           }
         };
 
+        pc.oniceconnectionstatechange = () => {
+          const st = pc.iceConnectionState;
+          addLog(`ICE (${peerName(remotePeerId)}): ${st}`, st === 'connected' || st === 'completed' ? 'ok' : st === 'failed' ? 'err' : 'rtc');
+          if (st === 'failed' && typeof pc.restartIce === 'function') {
+            pc.restartIce();
+          }
+        };
+
         pc.onconnectionstatechange = () => {
           addLog(`Peer ${peerName(remotePeerId)}: ${pc.connectionState}`, pc.connectionState === 'connected' ? 'ok' : 'rtc');
           if ((pc.connectionState === 'failed' || pc.connectionState === 'closed') && !state.localStream) {
@@ -1302,12 +1324,26 @@
         };
 
         pc.ontrack = (evt) => {
-          const stream = evt.streams && evt.streams[0];
-          if (!stream) return;
-          addLog(`Receiving live stream from ${peerName(remotePeerId)}`, 'ok');
+          let stream = (evt.streams && evt.streams[0]) || state.remoteStreams.get(remotePeerId);
+          if (!stream) {
+            stream = new MediaStream();
+          }
+          if (evt.track && !stream.getTracks().some((t) => t.id === evt.track.id)) {
+            stream.addTrack(evt.track);
+          }
+          addLog(`Received ${evt.track ? evt.track.kind : 'media'} track from ${peerName(remotePeerId)}`, 'ok');
           state.remoteStreams.set(remotePeerId, stream);
           if (!state.activeStreamPeerId) state.activeStreamPeerId = remotePeerId;
-          stream.getTracks().forEach((t) => { t.onended = () => removeRemoteStream(remotePeerId); });
+          if (evt.track) {
+            evt.track.onunmute = () => {
+              addLog(`Track unmuted (${evt.track.kind}) from ${peerName(remotePeerId)}`, 'ok');
+              renderStage();
+            };
+            evt.track.onended = () => {
+              const hasLive = stream.getVideoTracks().some((t) => t.readyState === 'live');
+              if (!hasLive) removeRemoteStream(remotePeerId);
+            };
+          }
           renderParticipants();
           renderStage();
         };
@@ -1742,10 +1778,18 @@
         } else if (screenStream) {
           const sTrack = screenStream.getVideoTracks()[0];
           if (sTrack) sTrack.onended = () => stopLocalShare();
-          if (cameraStream || micStream) {
+          if (cameraStream) {
+            // Camera bubble overlay requested: composite screen + camera on canvas
             const out = await buildCompositeStream(screenStream, cameraStream, micStream);
             attachLocalStream(out, false);
+          } else if (micStream) {
+            // Screen + Mic (no camera): send native hardware screen video track directly + mixed audio!
+            const out = new MediaStream();
+            screenStream.getVideoTracks().forEach((t) => out.addTrack(t));
+            mixAudioTracks(screenStream, micStream).forEach((t) => out.addTrack(t));
+            attachLocalStream(out, false);
           } else {
+            // Screen only: native stream directly
             attachLocalStream(screenStream, false);
           }
         }
@@ -2191,11 +2235,28 @@
         el.mainVideo.classList.remove('hidden');
         el.stageOverlay.classList.remove('hidden');
 
+        const unmuteBtn = document.getElementById('autoplay-unmute-btn');
+        const wantMuted = active.isLocal || state.viewerMuted;
+        el.mainVideo.muted = wantMuted;
         if (el.mainVideo.srcObject !== active.stream) {
           el.mainVideo.srcObject = active.stream;
-          el.mainVideo.play().catch(() => {});
         }
-        el.mainVideo.muted = active.isLocal || state.viewerMuted;
+        const playPromise = el.mainVideo.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          playPromise.then(() => {
+            if (unmuteBtn) unmuteBtn.classList.add('hidden');
+          }).catch(() => {
+            // Autoplay blocked on unmuted remote video -> fall back to muted play so video renders immediately!
+            if (!active.isLocal && !el.mainVideo.muted) {
+              el.mainVideo.muted = true;
+              el.mainVideo.play().catch(() => {});
+              if (unmuteBtn) {
+                unmuteBtn.classList.remove('hidden');
+                refreshIcons();
+              }
+            }
+          });
+        }
         el.stagePresenterName.textContent = active.name;
         el.stageStreamTag.textContent = active.isLocal && state.isLocalDemoStream ? 'TEST' : active.isLocal && state.localShareMode === 'camera' ? 'CAMERA' : 'LIVE';
 
@@ -2530,6 +2591,18 @@
         startTestStream();
       });
       document.getElementById('perm-help-download-btn').addEventListener('click', downloadStandaloneApp);
+
+      const autoplayUnmuteBtn = document.getElementById('autoplay-unmute-btn');
+      if (autoplayUnmuteBtn) {
+        autoplayUnmuteBtn.addEventListener('click', () => {
+          state.viewerMuted = false;
+          el.mainVideo.muted = false;
+          el.mainVideo.play().catch(() => {});
+          autoplayUnmuteBtn.classList.add('hidden');
+          setIconIn(document.getElementById('toggle-mute-btn'), 'volume-2', 'w-4 h-4');
+          refreshIcons();
+        });
+      }
 
       // Init
       el.displayNameInput.value = state.displayName;
