@@ -106,6 +106,43 @@
 
   <!-- Toast Container -->
   <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+  <!-- Hidden DOM-attached video helpers so capture streams reliably decode frames -->
+  <div id="capture-helpers" aria-hidden="true" style="position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none;"></div>
+
+  <!-- Capture Permission Help Modal -->
+  <div id="perm-help-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="glass-card rounded-2xl w-full max-w-md overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-white/[0.07]">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-400">
+            <i data-lucide="shield-alert" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h2 id="perm-help-title" class="text-sm font-semibold text-white">Camera or Screen Blocked</h2>
+            <p class="text-[11px] text-zinc-400">Browser permission is required to capture live media</p>
+          </div>
+        </div>
+        <button id="close-perm-help-btn" type="button" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-6 space-y-3 text-xs text-zinc-300 leading-relaxed">
+        <p id="perm-help-detail">Your browser blocked screen or camera capture inside this view.</p>
+        <div class="rounded-xl bg-zinc-900/90 border border-white/10 p-3 space-y-1.5 text-[11px] text-zinc-400">
+          <div class="font-semibold text-zinc-200">To share your real screen, camera &amp; mic:</div>
+          <div>1. Download <span class="font-mono text-zinc-200">shary.html</span> and open it in Chrome, Edge, or Firefox (or serve it on <span class="font-mono text-zinc-200">https://</span> / <span class="font-mono text-zinc-200">localhost</span>).</div>
+          <div>2. Allow screen, camera, and microphone permissions when prompted.</div>
+        </div>
+      </div>
+      <div class="flex items-center justify-between px-6 py-3.5 border-t border-white/[0.07] bg-black/25">
+        <button id="perm-help-test-btn" type="button" class="px-3 py-2 rounded-xl text-xs font-medium text-amber-300 hover:bg-amber-500/10 transition">Use Test Stream</button>
+        <button id="perm-help-download-btn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          Download shary.html
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
@@ -1383,8 +1420,88 @@
         }
       }
 
-      // Composite Screen + Camera Canvas + Mixed Audio Builder
-      function buildCompositeStream(screenStream, cameraStream, micStream) {
+      // Helpers for reliable live capture & canvas compositing
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(x, y, w, h, radius);
+          return;
+        }
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+      }
+
+      function createAttachedVideo(stream) {
+        const host = document.getElementById('capture-helpers') || document.body;
+        const v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        v.autoplay = true;
+        v.srcObject = stream;
+        v.style.width = '2px';
+        v.style.height = '2px';
+        host.appendChild(v);
+        return v;
+      }
+
+      function awaitVideoReady(videoEl, timeoutMs) {
+        return new Promise((resolve) => {
+          if (!videoEl) return resolve(false);
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            videoEl.play().catch(() => {});
+            resolve(true);
+          };
+          if (videoEl.readyState >= 2 && videoEl.videoWidth > 0) return finish();
+          const timer = setTimeout(finish, timeoutMs || 1800);
+          videoEl.onloadedmetadata = () => { clearTimeout(timer); finish(); };
+          videoEl.oncanplay = () => { clearTimeout(timer); finish(); };
+          videoEl.play().catch(() => {});
+        });
+      }
+
+      function removeCaptureVideo(videoEl) {
+        if (!videoEl) return;
+        try { videoEl.pause(); videoEl.srcObject = null; videoEl.remove(); } catch (e) {}
+      }
+
+      function showPermissionHelp(title, detail) {
+        const modal = document.getElementById('perm-help-modal');
+        const t = document.getElementById('perm-help-title');
+        const d = document.getElementById('perm-help-detail');
+        if (t) t.textContent = title || 'Camera or Screen Blocked';
+        if (d) d.textContent = detail || 'Your browser blocked live media capture in this view.';
+        if (modal) {
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+          refreshIcons();
+        }
+      }
+
+      function downloadStandaloneApp() {
+        const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'shary.html';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Downloaded shary.html — open it in Chrome/Edge/Firefox to share live.', 'success');
+      }
+
+      async function buildCompositeStream(screenStream, cameraStream, micStream) {
         const videoTracks = screenStream.getVideoTracks();
         const settings = (videoTracks[0] && videoTracks[0].getSettings) ? videoTracks[0].getSettings() : {};
         const width = settings.width && settings.width >= 640 ? Math.min(settings.width, 1920) : 1280;
@@ -1396,81 +1513,75 @@
         const ctx = canvas.getContext('2d');
         state.compositeCanvas = canvas;
 
-        const sVid = document.createElement('video');
-        sVid.srcObject = screenStream;
-        sVid.muted = true;
-        sVid.playsInline = true;
-        sVid.play().catch(() => {});
+        removeCaptureVideo(state.screenVideoEl);
+        removeCaptureVideo(state.camVideoEl);
+
+        const sVid = createAttachedVideo(screenStream);
         state.screenVideoEl = sVid;
+        await awaitVideoReady(sVid, 2000);
 
         let cVid = null;
         if (cameraStream) {
-          cVid = document.createElement('video');
-          cVid.srcObject = cameraStream;
-          cVid.muted = true;
-          cVid.playsInline = true;
-          cVid.play().catch(() => {});
+          cVid = createAttachedVideo(cameraStream);
+          state.camVideoEl = cVid;
+          await awaitVideoReady(cVid, 2000);
+        } else {
+          state.camVideoEl = null;
         }
-        state.camVideoEl = cVid;
 
         const drawFrame = () => {
           ctx.fillStyle = '#050507';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-          // Draw screen preserving aspect ratio
-          if (state.screenVideoEl && state.screenVideoEl.readyState >= 2) {
-            const vw = state.screenVideoEl.videoWidth || canvas.width;
-            const vh = state.screenVideoEl.videoHeight || canvas.height;
+          if (state.screenVideoEl && state.screenVideoEl.readyState >= 2 && state.screenVideoEl.videoWidth > 0) {
+            const vw = state.screenVideoEl.videoWidth;
+            const vh = state.screenVideoEl.videoHeight;
             const scale = Math.min(canvas.width / vw, canvas.height / vh);
             const dw = vw * scale;
             const dh = vh * scale;
             ctx.drawImage(state.screenVideoEl, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
           }
 
-          // Draw Camera Bubble overlay if active
-          if (state.camEnabled && state.camVideoEl && state.camVideoEl.readyState >= 2) {
+          if (state.camEnabled && state.camVideoEl && state.camVideoEl.readyState >= 2 && state.camVideoEl.videoWidth > 0) {
             const margin = Math.round(canvas.width * 0.025);
-            const size = Math.round(Math.min(canvas.width, canvas.height) * 0.24);
+            const size = Math.round(Math.min(canvas.width, canvas.height) * 0.25);
+            const boxH = state.camCircle ? size : Math.round(size * 0.75);
             let x = canvas.width - size - margin;
-            let y = canvas.height - size - margin;
-            if (state.camCorner === 'bottom-left') { x = margin; y = canvas.height - size - margin; }
+            let y = canvas.height - boxH - margin;
+            if (state.camCorner === 'bottom-left') { x = margin; y = canvas.height - boxH - margin; }
             else if (state.camCorner === 'top-right') { x = canvas.width - size - margin; y = margin; }
             else if (state.camCorner === 'top-left') { x = margin; y = margin; }
 
             ctx.save();
-            ctx.shadowColor = 'rgba(0,0,0,0.55)';
+            ctx.shadowColor = 'rgba(0,0,0,0.6)';
             ctx.shadowBlur = 18;
             ctx.beginPath();
             if (state.camCircle) {
               ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
             } else {
-              const r = 18;
-              ctx.roundRect(x, y, size, size * 0.75, r);
+              drawRoundedRect(ctx, x, y, size, boxH, 18);
             }
             ctx.closePath();
             ctx.clip();
 
-            const cw = state.camVideoEl.videoWidth || 640;
-            const ch = state.camVideoEl.videoHeight || 480;
-            const boxH = state.camCircle ? size : size * 0.75;
+            const cw = state.camVideoEl.videoWidth;
+            const ch = state.camVideoEl.videoHeight;
             const cScale = Math.max(size / cw, boxH / ch);
             const dw = cw * cScale;
             const dh = ch * cScale;
-            // Mirror camera bubble for natural presenter view
             ctx.translate(x + size, y);
             ctx.scale(-1, 1);
             ctx.drawImage(state.camVideoEl, (size - dw) / 2, (boxH - dh) / 2, dw, dh);
             ctx.restore();
 
-            // Crisp ring border
             ctx.save();
-            ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+            ctx.strokeStyle = 'rgba(255,255,255,0.9)';
             ctx.lineWidth = 3;
             ctx.beginPath();
             if (state.camCircle) {
               ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
             } else {
-              ctx.roundRect(x, y, size, size * 0.75, 18);
+              drawRoundedRect(ctx, x, y, size, boxH, 18);
             }
             ctx.stroke();
             ctx.restore();
@@ -1499,6 +1610,7 @@
         try {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (!state.audioCtx) state.audioCtx = new AudioCtx();
+          if (state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
           const dest = state.audioCtx.createMediaStreamDestination();
           if (screenAudio.length) {
             const sSrc = state.audioCtx.createMediaStreamSource(new MediaStream(screenAudio));
@@ -1514,13 +1626,23 @@
         }
       }
 
-      // Start Presenting from Share Modal
+      async function renegotiateWithPeers() {
+        for (const [peerId, pc] of state.peerConnections.entries()) {
+          if (!state.localStream) continue;
+          try {
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            sendBroadcast('rtc-offer', { from: state.peerId, to: peerId, sdp: offer });
+            addLog(`Renegotiated stream with ${peerName(peerId)}`, 'rtc');
+          } catch (e) {}
+        }
+      }
+
       async function startFromModal() {
         const mode = state.shareModalMode;
         const wantCam = mode === 'camera' || el.modalIncludeCamera.checked;
         const wantMic = el.modalIncludeMic.checked;
         const wantSysAudio = el.modalIncludeSysaudio.checked;
-        closeShareModal();
 
         stopLocalShare();
 
@@ -1528,10 +1650,11 @@
         let cameraStream = null;
         let micStream = null;
 
-        // 1. Acquire Screen (if screen mode)
+        // 1. Capture Screen immediately inside user gesture
         if (mode === 'screen') {
-          if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-            showToast('Screen capture is not supported in this context. Try "Test Stream".', 'warn');
+          if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+            closeShareModal();
+            showPermissionHelp('Screen Share Unavailable', 'This browser context does not allow getDisplayMedia. Download and open shary.html directly in Chrome, Edge, or Firefox.');
             return;
           }
           const preset = QUALITY_PRESETS[state.quality] || QUALITY_PRESETS['1080p30'];
@@ -1541,8 +1664,13 @@
               audio: wantSysAudio
             });
           } catch (err) {
-            if (err && err.name === 'NotAllowedError') {
-              showToast('Screen share canceled or permission denied.', 'info');
+            closeShareModal();
+            const errName = err && err.name ? err.name : '';
+            addLog(`Screen share error (${errName}): ${err.message || err}`, 'err');
+            if (errName === 'SecurityError' || /permissions policy|disallowed/i.test(String(err.message || ''))) {
+              showPermissionHelp('Screen Share Blocked', 'This embedded preview blocks screen capture permissions. Download shary.html and open it in Chrome, Edge, or Firefox to share your real screen.');
+            } else if (errName === 'NotAllowedError') {
+              showToast('Screen share canceled or permission denied.', 'warn');
             } else {
               showToast('Screen capture error: ' + (err.message || err), 'error');
             }
@@ -1550,33 +1678,48 @@
           }
         }
 
-        // 2. Acquire Camera (optional overlay or camera-only)
+        closeShareModal();
+
+        // 2. Capture Camera (overlay on screen or standalone camera mode)
         if (wantCam) {
-          try {
-            cameraStream = await navigator.mediaDevices.getUserMedia({
-              video: { width: { ideal: mode === 'camera' ? 1280 : 640 }, height: { ideal: mode === 'camera' ? 720 : 480 }, facingMode: 'user' },
-              audio: false
-            });
-            state.cameraStream = cameraStream;
-            state.camEnabled = true;
-          } catch (err) {
-            showToast('Could not access camera. Continuing without camera.', 'warn');
-            addLog('Camera error: ' + (err.message || err), 'warn');
-            state.camEnabled = false;
-            if (mode === 'camera') return;
+          if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+            showToast('Camera API unavailable in this browser context.', 'warn');
+            if (mode === 'camera') {
+              showPermissionHelp('Camera Unavailable', 'This embedded preview blocks camera access. Download shary.html and open it in Chrome, Edge, or Firefox.');
+              return;
+            }
+          } else {
+            try {
+              cameraStream = await navigator.mediaDevices.getUserMedia({
+                video: { width: { ideal: mode === 'camera' ? 1280 : 640 }, height: { ideal: mode === 'camera' ? 720 : 480 }, facingMode: 'user' },
+                audio: false
+              });
+              state.cameraStream = cameraStream;
+              state.camEnabled = true;
+            } catch (err) {
+              const errName = err && err.name ? err.name : '';
+              addLog(`Camera error (${errName}): ${err.message || err}`, 'warn');
+              state.camEnabled = false;
+              if (mode === 'camera') {
+                showPermissionHelp('Camera Permission Denied', 'Could not open your camera (' + (errName || 'error') + '). Allow camera access or open shary.html directly in your browser.');
+                return;
+              } else {
+                showToast('Camera unavailable (' + (errName || 'blocked') + '). Sharing screen without camera bubble.', 'warn');
+              }
+            }
           }
         }
 
-        // 3. Acquire Microphone (optional)
+        // 3. Capture Microphone
         if (wantMic) {
           try {
             micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
             state.micStream = micStream;
             state.micEnabled = true;
           } catch (err) {
-            showToast('Could not access microphone. Continuing without mic.', 'warn');
             addLog('Microphone error: ' + (err.message || err), 'warn');
             state.micEnabled = false;
+            showToast('Microphone unavailable. Continuing without mic.', 'warn');
           }
         }
 
@@ -1589,10 +1732,10 @@
           if (micStream) micStream.getAudioTracks().forEach((t) => out.addTrack(t));
           attachLocalStream(out, false);
         } else if (screenStream) {
-          screenStream.getVideoTracks()[0].onended = () => stopLocalShare();
-          // Always composite through canvas if camera overlay is on so user can toggle live seamlessly
-          if (wantCam || micStream) {
-            const out = buildCompositeStream(screenStream, cameraStream, micStream);
+          const sTrack = screenStream.getVideoTracks()[0];
+          if (sTrack) sTrack.onended = () => stopLocalShare();
+          if (cameraStream || micStream) {
+            const out = await buildCompositeStream(screenStream, cameraStream, micStream);
             attachLocalStream(out, false);
           } else {
             attachLocalStream(screenStream, false);
@@ -1600,42 +1743,74 @@
         }
       }
 
-      // Live toggle Camera overlay while sharing
+      // Live toggle Camera — starts standalone camera if nothing is shared yet, OR overlays on screen!
       async function toggleLiveCamera() {
+        // Case 1: Not sharing yet -> immediately start live real Camera stream!
         if (!state.localStream) {
-          state.defaultCam = !state.defaultCam;
-          updateLobbyMediaToggles();
-          updateMediaButtonsUI();
-          showToast(state.defaultCam ? 'Camera enabled for next share.' : 'Camera disabled for next share.', 'info');
+          if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+            showPermissionHelp('Camera Unavailable', 'This embedded preview blocks camera access. Download shary.html and open it in Chrome, Edge, or Firefox.');
+            return;
+          }
+          try {
+            const cam = await navigator.mediaDevices.getUserMedia({
+              video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+              audio: false
+            });
+            state.cameraStream = cam;
+            state.camEnabled = true;
+            state.localShareMode = 'camera';
+            const out = new MediaStream();
+            cam.getVideoTracks().forEach((t) => out.addTrack(t));
+            if (state.defaultMic) {
+              try {
+                const mic = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                state.micStream = mic;
+                state.micEnabled = true;
+                mic.getAudioTracks().forEach((t) => out.addTrack(t));
+              } catch (e) {}
+            }
+            attachLocalStream(out, false);
+          } catch (err) {
+            const errName = err && err.name ? err.name : '';
+            addLog(`Camera start error (${errName}): ${err.message || err}`, 'err');
+            if (errName === 'SecurityError' || errName === 'NotAllowedError') {
+              showPermissionHelp('Camera Blocked', 'Browser blocked camera access (' + errName + '). Open shary.html directly in Chrome, Edge, or Firefox to share your camera.');
+            } else {
+              showToast('Could not access camera: ' + (err.message || err), 'error');
+            }
+          }
           return;
         }
+
+        // Case 2: Camera is currently ON -> turn it off (if camera-only, stop share; if screen+cam, turn off bubble)
         if (state.camEnabled) {
+          if (state.localShareMode === 'camera') {
+            stopLocalShare();
+            return;
+          }
           state.camEnabled = false;
           if (state.cameraStream) {
             state.cameraStream.getTracks().forEach((t) => t.stop());
             state.cameraStream = null;
           }
-          if (state.camVideoEl) state.camVideoEl = null;
-          addLog('Camera overlay turned off.', 'info');
+          removeCaptureVideo(state.camVideoEl);
+          state.camVideoEl = null;
+          addLog('Camera bubble turned off.', 'info');
         } else {
+          // Case 3: Sharing screen without camera -> add camera bubble live!
           try {
             const cam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false });
             state.cameraStream = cam;
             state.camEnabled = true;
-
-            // If we weren't compositing yet, switch cleanly to composite stream
             if (!state.compositeInterval && state.rawScreenStream) {
-              const newOut = buildCompositeStream(state.rawScreenStream, cam, state.micStream);
+              const newOut = await buildCompositeStream(state.rawScreenStream, cam, state.micStream);
               replaceActiveVideoTrack(newOut);
             } else {
-              const cVid = document.createElement('video');
-              cVid.srcObject = cam;
-              cVid.muted = true;
-              cVid.playsInline = true;
-              cVid.play().catch(() => {});
+              const cVid = createAttachedVideo(cam);
               state.camVideoEl = cVid;
+              await awaitVideoReady(cVid, 2000);
             }
-            addLog('Camera overlay turned on.', 'ok');
+            addLog('Camera bubble turned on.', 'ok');
           } catch (err) {
             showToast('Could not access camera: ' + (err.message || err), 'error');
             return;
@@ -1646,13 +1821,13 @@
         renderStage();
       }
 
-      // Live toggle Microphone while sharing
+      // Live toggle Microphone (with renegotiation if added mid-stream)
       async function toggleLiveMic() {
         if (!state.localStream) {
           state.defaultMic = !state.defaultMic;
           updateLobbyMediaToggles();
           updateMediaButtonsUI();
-          showToast(state.defaultMic ? 'Microphone enabled for next share.' : 'Microphone disabled for next share.', 'info');
+          showToast(state.defaultMic ? 'Microphone will turn on when you share.' : 'Microphone disabled.', 'info');
           return;
         }
         if (state.micStream && state.micStream.getAudioTracks().length) {
@@ -1670,6 +1845,7 @@
                 try { pc.addTrack(t, state.localStream); } catch (e) {}
               });
             });
+            await renegotiateWithPeers();
             addLog('Microphone added to live stream.', 'ok');
           } catch (err) {
             showToast('Could not access microphone: ' + (err.message || err), 'error');
@@ -1776,6 +1952,8 @@
         if (state.cameraStream) { state.cameraStream.getTracks().forEach((t) => t.stop()); state.cameraStream = null; }
         if (state.micStream) { state.micStream.getTracks().forEach((t) => t.stop()); state.micStream = null; }
         if (state.localStream) { state.localStream.getTracks().forEach((t) => t.stop()); state.localStream = null; }
+        removeCaptureVideo(state.screenVideoEl);
+        removeCaptureVideo(state.camVideoEl);
         state.screenVideoEl = null;
         state.camVideoEl = null;
         state.compositeCanvas = null;
@@ -2007,6 +2185,7 @@
 
         if (el.mainVideo.srcObject !== active.stream) {
           el.mainVideo.srcObject = active.stream;
+          el.mainVideo.play().catch(() => {});
         }
         el.mainVideo.muted = active.isLocal || state.viewerMuted;
         el.stagePresenterName.textContent = active.name;
@@ -2333,6 +2512,18 @@
         state.logs = [];
         renderLogs();
       });
+
+      // Permission help modal events
+      document.getElementById('close-perm-help-btn').addEventListener('click', () => {
+        document.getElementById('perm-help-modal').classList.add('hidden');
+        document.getElementById('perm-help-modal').classList.remove('flex');
+      });
+      document.getElementById('perm-help-test-btn').addEventListener('click', () => {
+        document.getElementById('perm-help-modal').classList.add('hidden');
+        document.getElementById('perm-help-modal').classList.remove('flex');
+        startTestStream();
+      });
+      document.getElementById('perm-help-download-btn').addEventListener('click', downloadStandaloneApp);
 
       // Init
       el.displayNameInput.value = state.displayName;
